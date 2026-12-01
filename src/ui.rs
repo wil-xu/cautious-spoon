@@ -23,6 +23,7 @@ use crate::app::Card;
 use crate::app::JobFilter;
 use crate::app::Mode;
 use crate::app::NetworkItem;
+use crate::app::NewMessagePicker;
 use crate::app::ProfileAction;
 use crate::app::ProfilePage;
 use crate::app::Search;
@@ -338,6 +339,9 @@ pub(crate) fn draw(frame: &mut Frame, app: &App) {
     if let Some(picker) = &app.send {
         render_send(frame, app, picker, body);
     }
+    if let Some(picker) = &app.new_message {
+        render_new_message(frame, app, picker, body);
+    }
 }
 
 /// How much of each tab label fits in the header. The header tries them in
@@ -512,6 +516,17 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
             ],
         );
     }
+    if let Some(picker) = &app.new_message {
+        return text_box_hints(
+            &picker.query,
+            [
+                ("type", "filter"),
+                ("↑/↓", "move"),
+                ("enter", "open"),
+                ("esc", "cancel"),
+            ],
+        );
+    }
     if let Some(page) = &app.profile_page {
         return profile_hints(app, page);
     }
@@ -571,6 +586,7 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
         (Tab::Messaging, Mode::Browse) => vec![
             ("j/k", "move"),
             ("enter", "open"),
+            ("n", "new"),
             ("v", "profile"),
             ("tab", "next"),
             ("1-5", "tabs"),
@@ -617,7 +633,7 @@ fn jobs_hints(app: &App) -> Vec<(&'static str, &'static str)> {
 
 /// A text box's hints: `base`, then `←/→ cursor` once the box holds text,
 /// since in an empty box the arrows have nowhere to go. It says `cursor`, not
-/// `move`, because search and the Send picker already use `↑/↓ move` for the
+/// `move`, because search and the two pickers already use `↑/↓ move` for the
 /// results. It goes last, so a footer too narrow for it reads as it did
 /// before the cursor could move.
 fn text_box_hints(
@@ -673,7 +689,9 @@ fn profile_hints(app: &App, page: &ProfilePage) -> Vec<(&'static str, &'static s
             hints.push(("c", "withdraw"));
         }
         Some(ProfileAction::Suggestion(_)) => hints.push(("c", "connect")),
-        Some(ProfileAction::Message(_)) => hints.push(("m", "message")),
+        Some(ProfileAction::Message(_) | ProfileAction::NewMessage) => {
+            hints.push(("m", "message"));
+        }
         None => {}
     }
     hints.extend([("esc", "back"), ("1-5", "tabs"), ("q", "quit")]);
@@ -1616,6 +1634,56 @@ fn render_send(frame: &mut Frame, app: &App, picker: &SendPicker, body: Rect) {
     render_list(frame, list, items, Some(picker.selected));
 }
 
+// --------------------------------------------------------- New message
+
+/// The New message picker, sized and placed like the Send picker: the
+/// filter, a rule, then your matching connections, each with name and
+/// headline.
+fn render_new_message(frame: &mut Frame, app: &App, picker: &NewMessagePicker, body: Rect) {
+    let popup = search_area(body);
+    clear_overlay(frame, popup);
+    let block = card(" New message ", true);
+    let inner = block.inner(popup);
+    let width = usize_of(inner.width);
+    frame.render_widget(block, popup);
+    let [input, rest] = input_first(inner);
+    let [rule, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(rest);
+
+    frame.render_widget(send_input(&picker.query, width), input);
+    frame.render_widget(
+        Line::styled("─".repeat(width), Style::new().fg(BORDER)),
+        rule,
+    );
+
+    let people = app.connections(picker.query.text());
+    if people.is_empty() {
+        frame.render_widget(
+            Line::styled(truncate(NO_MATCHES, width), Style::new().fg(DIM)),
+            list,
+        );
+        return;
+    }
+    // One column goes to the selection bar. Only the first match in each
+    // name is bold, as in the Send picker.
+    let width = width.saturating_sub(1);
+    let needle = search_needle(picker.query.text());
+    let items = people
+        .iter()
+        .map(|&i| {
+            let member = &app.members[i];
+            vec![
+                Line::from(hit_line(
+                    &[(member.name, Style::new().fg(Color::White), true)],
+                    &needle,
+                    width,
+                )),
+                Line::styled(truncate(member.headline, width), Style::new().fg(DIM)),
+            ]
+        })
+        .collect();
+    render_list(frame, list, items, Some(picker.selected));
+}
+
 // ---------------------------------------------------------- My Network
 
 /// `Ignore  Accept`, on an invitation's row and on its profile.
@@ -1771,7 +1839,7 @@ fn action_spans(app: &App, action: ProfileAction) -> Vec<Span<'static>> {
         ProfileAction::Suggestion(i) => vec![connect_button(
             app.suggestions.get(i).is_some_and(|s| s.pending),
         )],
-        ProfileAction::Message(_) => vec![Span::styled(
+        ProfileAction::Message(_) | ProfileAction::NewMessage => vec![Span::styled(
             " Message ",
             Style::new().fg(Color::White).bg(BLUE).bold(),
         )],
@@ -2280,7 +2348,13 @@ fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
         .collect();
     render_list(frame, inner, items, Some(app.chat_sel));
 
-    let Some(chat) = app.open_chat.and_then(|i| app.conversations.get(i)) else {
+    // An empty thread covers the open one until its first message is sent.
+    let open = app.open_chat.and_then(|i| app.conversations.get(i));
+    let thread = match app.new_chat {
+        Some(name) => Some((name, app.member(name).map_or("", |m| m.headline), None)),
+        None => open.map(|chat| (chat.name, chat.headline, Some(chat))),
+    };
+    let Some((name, headline, chat)) = thread else {
         let block = card(" Conversation ", false);
         let inner = block.inner(thread_area);
         frame.render_widget(block, thread_area);
@@ -2302,7 +2376,7 @@ fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
         return;
     };
 
-    let title = format!(" {} ", chat.name);
+    let title = format!(" {name} ");
     let block = card(&title, false);
     let inner = block.inner(thread_area);
     frame.render_widget(block, thread_area);
@@ -2311,8 +2385,8 @@ fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
 
     frame.render_widget(
         Paragraph::new(vec![
-            Line::styled(chat.name, Style::new().fg(Color::White).bold()),
-            Line::styled(truncate(chat.headline, width), Style::new().fg(DIM)),
+            Line::styled(name, Style::new().fg(Color::White).bold()),
+            Line::styled(truncate(headline, width), Style::new().fg(DIM)),
         ]),
         head,
     );
@@ -2321,6 +2395,16 @@ fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
         rule,
     );
 
+    let Some(chat) = chat else {
+        // An empty thread: no messages yet, just the invitation to write one.
+        let prompt = wrap(&format!("Start a conversation with {name}"), width)
+            .into_iter()
+            .map(|l| Line::styled(l, Style::new().fg(DIM)))
+            .collect::<Vec<_>>();
+        frame.render_widget(Paragraph::new(prompt), messages);
+        render_reply_box(frame, app, reply);
+        return;
+    };
     let mut lines = Vec::new();
     for m in &chat.messages {
         if !lines.is_empty() {
@@ -2341,7 +2425,11 @@ fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
     // Newest messages sit at the bottom, right above the reply box.
     let scroll = lines.len().saturating_sub(usize_of(messages.height));
     frame.render_widget(Paragraph::new(lines).scroll((u16_of(scroll), 0)), messages);
+    render_reply_box(frame, app, reply);
+}
 
+/// The 3-row "Reply" box under a thread, focused in `Mode::Reply`.
+fn render_reply_box(frame: &mut Frame, app: &App, reply: Rect) {
     let focused = app.mode == Mode::Reply;
     let block = card(" Reply ", focused);
     let box_width = usize_of(block.inner(reply).width);
@@ -2586,8 +2674,55 @@ mod tests {
                 app.status = None;
                 app
             }),
+            ("new message", at(NEW_MESSAGE, "")),
+            ("new message filtered", at(NEW_MESSAGE, "o")),
+            ("new message no match", at(NEW_MESSAGE, "zqzq")),
+            (
+                "new message over thread",
+                at(
+                    &[
+                        KeyCode::Char('4'),
+                        KeyCode::Enter,
+                        KeyCode::Esc,
+                        KeyCode::Char('n'),
+                        KeyCode::Down,
+                    ],
+                    "",
+                ),
+            ),
+            ("new thread", at(NEW_THREAD, "")),
+            ("new thread typed", at(NEW_THREAD, "Hello Tobias")),
+            ("new thread sent", {
+                let mut app = at(NEW_THREAD, "Hello Tobias");
+                press(&mut app, KeyCode::Enter);
+                app
+            }),
+            (
+                "new thread over thread",
+                at(
+                    &[
+                        KeyCode::Char('4'),
+                        KeyCode::Enter,
+                        KeyCode::Esc,
+                        KeyCode::Char('n'),
+                        KeyCode::Down,
+                        KeyCode::Enter,
+                    ],
+                    "",
+                ),
+            ),
         ]
     }
+
+    /// Messaging with the New message picker open.
+    const NEW_MESSAGE: &[KeyCode] = &[KeyCode::Char('4'), KeyCode::Char('n')];
+    /// Tobias Ferreira-Lund's empty thread, picked as the second connection.
+    const NEW_THREAD: &[KeyCode] = &[
+        KeyCode::Char('4'),
+        KeyCode::Char('n'),
+        KeyCode::Down,
+        KeyCode::Enter,
+    ];
 
     /// My Network with row `row` selected, its profile opened with `v`, then
     /// `keys` typed on it.
@@ -3817,7 +3952,7 @@ mod tests {
                 seen.push(set);
             }
         }
-        assert_eq!(seen.len(), 27, "every hint set was checked");
+        assert_eq!(seen.len(), 28, "every hint set was checked");
     }
 
     fn header_row(app: &App, width: u16, height: u16) -> String {
@@ -5720,7 +5855,7 @@ mod tests {
         assert!(rows[3].contains("Lyon, France · 3 mutual connections"));
         assert!(rows.iter().any(|r| r.contains("No recent posts")));
 
-        // Accepted on the profile: 1st, and no button.
+        // Accepted on the profile: 1st, and a connection you can message.
         let mut accepted = network_profile(1, "a");
         accepted.status = None;
         let row = top_row(&accepted);
@@ -5729,6 +5864,7 @@ mod tests {
             !row.contains("Accept") && !row.contains("Ignore"),
             "{row:?}"
         );
+        assert!(row.ends_with(" Message  │"), "{row:?}");
 
         // Ignored: still 2nd, and no button.
         let row = top_row(&network_profile(0, "x"));
@@ -5747,13 +5883,13 @@ mod tests {
         let row = top_row(&network_profile(3, "cc"));
         assert!(row.contains("+ Connect"), "{row:?}");
 
-        // A connection without a conversation: no button.
+        // A connection without a conversation: Message, for a new one.
         let mut app = App::new();
         press(&mut app, KeyCode::Char('j'));
         press(&mut app, KeyCode::Char('v'));
         let row = top_row(&app);
         assert!(row.contains("Tobias Ferreira-Lund · 1st"), "{row:?}");
-        assert!(row.trim_end_matches(['│', ' ']).ends_with("1st"), "{row:?}");
+        assert!(row.ends_with(" Message  │"), "{row:?}");
     }
 
     #[test]
@@ -5981,7 +6117,7 @@ mod tests {
                     press(&mut app, KeyCode::Char('4'));
                     app
                 },
-                "j/k move  enter open  v profile  tab next  1-5 tabs  q quit",
+                "j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit",
             ),
             (
                 network_profile(0, ""),
@@ -6069,8 +6205,8 @@ mod tests {
             ("Amara Lindgren", "", "c connect  "),
             ("Amara Lindgren", "c", "c withdraw  "),
             ("Maren Holt", "", "m message  "),
-            ("Tobias Ferreira-Lund", "", ""),
-            ("Noor Haddad", "a", ""),
+            ("Tobias Ferreira-Lund", "", "m message  "),
+            ("Noor Haddad", "a", "m message  "),
             ("Noor Haddad", "x", ""),
             ("Jordan Vale", "", ""),
         ];
@@ -6215,12 +6351,12 @@ mod tests {
             (
                 "Tobias",
                 Box::new(|| profile_with_posts("Tobias Ferreira-Lund", 0, "")),
-                &['j', 'k', '\n', 'a', 'x', 'c', 'm'],
+                &['j', 'k', '\n', 'a', 'x', 'c'],
             ),
             (
                 "Noor accepted",
                 Box::new(|| network_profile(0, "a")),
-                &['j', 'k', '\n', 'a', 'x', 'c', 'm'],
+                &['j', 'k', '\n', 'a', 'x', 'c'],
             ),
             (
                 "you, 3 posts",
@@ -7202,5 +7338,369 @@ mod tests {
             let (_, _, bottom) = job_card_rows(&app, 60, 20);
             assert!(bottom.contains("↓ more"), "{label}");
         }
+    }
+
+    // --------------------------------------------------------- New message
+
+    /// The Messaging thread card on a `width`×`height` screen.
+    fn thread_card(width: u16, height: u16) -> Rect {
+        let body = screen_areas(Rect::new(0, 0, width, height))[1];
+        messaging_areas(body)[1]
+    }
+
+    /// The rows inside the thread card's border, trimmed.
+    fn thread_rows(app: &App, width: u16, height: u16) -> Vec<String> {
+        rows_in(&buffer(app, width, height), thread_card(width, height), 1)
+    }
+
+    /// The rows inside the Messaging list card's border, trimmed.
+    fn list_rows(app: &App, width: u16, height: u16) -> Vec<String> {
+        let body = screen_areas(Rect::new(0, 0, width, height))[1];
+        rows_in(&buffer(app, width, height), messaging_areas(body)[0], 1)
+    }
+
+    #[test]
+    fn the_new_message_picker_lists_your_connections() {
+        let app = in_box(NEW_MESSAGE, "", &[]);
+        let (w, h) = (120, 30);
+        let popup = search_popup(w, h);
+        let buf = buffer(&app, w, h);
+        let top = text_between(&buf, popup.top(), popup.left(), popup.right());
+        assert!(top.starts_with("╭ New message ─"), "{top:?}");
+        assert_eq!(buf[(popup.left(), popup.top())].fg, LIGHT_BLUE);
+        let rows = search_rows(&app, w, h);
+        // `To `, the dim placeholder and the cursor, then a rule.
+        assert_eq!(rows[0], "To Type a name▏", "{rows:#?}");
+        assert_eq!(buf[(popup.left() + 5, popup.top() + 1)].fg, DIM);
+        assert!(rows[1].chars().all(|c| c == '─'), "the rule: {rows:#?}");
+        // Every connection, name then headline, the first selected.
+        assert_eq!(
+            rows[2..20],
+            [
+                "▌Maren Holt",
+                "▌Staff Engineer at Quillfeather Systems",
+                "Tobias Ferreira-Lund",
+                "Product Manager at Brightkettle",
+                "Ines Okonkwo",
+                "Technical Recruiter at Harborline Talent",
+                "Casey Lindqvist",
+                "Design Lead at Pinecrest Studio",
+                "Ravi Tenorio",
+                "Engineering Manager at Quillfeather Systems",
+                "Hana Sorensen",
+                "Data Scientist at Brightkettle",
+                "Felix Abernathy",
+                "Software Engineering Intern at Quillfeather Systems",
+                "Lucia Brandt",
+                "Workplace Experience Manager at Quillfeather Systems",
+                "Wendell Achterberg",
+                "Founder at Tinderbox Robotics",
+            ],
+            "{rows:#?}"
+        );
+        assert!(rows[20..].iter().all(String::is_empty), "{rows:#?}");
+        assert_eq!(buf[(popup.left() + 4, popup.top() + 3)].bg, HIGHLIGHT_BG);
+        // Messaging is still underneath, with its badge.
+        assert!(header_row(&app, w, h).contains("4 Messaging (2)"));
+
+        // A filter: the cursor after it, only the matches, the first match
+        // in each name bold, and the selection moved.
+        let app = in_box(NEW_MESSAGE, "lu", &[KeyCode::Down]);
+        let rows = search_rows(&app, w, h);
+        assert_eq!(rows[0], "To lu▏", "{rows:#?}");
+        assert_eq!(
+            rows[2..6],
+            [
+                "Tobias Ferreira-Lund",
+                "Product Manager at Brightkettle",
+                "▌Lucia Brandt",
+                "▌Workplace Experience Manager at Quillfeather Systems",
+            ],
+            "{rows:#?}"
+        );
+        assert!(rows[6..].iter().all(String::is_empty), "{rows:#?}");
+        let inside = card("", true).inner(popup);
+        assert_eq!(bold_runs(&buffer(&app, w, h), inside), ["Lu", "Lu"]);
+
+        // Nothing matches.
+        let rows = search_rows(&in_box(NEW_MESSAGE, "zqzq", &[]), w, h);
+        assert_eq!(rows[0], "To zqzq▏");
+        assert_eq!(rows[2], NO_MATCHES, "{rows:#?}");
+    }
+
+    #[test]
+    fn the_new_message_picker_at_80x24_scrolls_to_the_selection() {
+        let (w, h) = (80, 24);
+        let rows = search_rows(&in_box(NEW_MESSAGE, "", &[]), w, h);
+        assert_eq!(rows[0], "To Type a name▏");
+        assert_eq!(rows[2], "▌Maren Holt");
+        assert!(!rows.iter().any(|r| r.contains("Wendell")), "{rows:#?}");
+        let width = send_text_width(w, h);
+        for row in &rows {
+            assert!(width_of(row) <= width, "{row:?}");
+        }
+        // The last connection, selected, scrolls into view at the bottom.
+        let rows = search_rows(&in_box(NEW_MESSAGE, "", &[KeyCode::Down; 8]), w, h);
+        let n = rows.len();
+        assert_eq!(rows[n - 2], "▌Wendell Achterberg", "{rows:#?}");
+        assert_eq!(rows[n - 1], "▌Founder at Tinderbox Robotics");
+        assert!(!rows.iter().any(|r| r.contains("Maren")), "{rows:#?}");
+        assert_eq!(rows[0], "To Type a name▏", "the filter row stays");
+    }
+
+    #[test]
+    fn a_long_new_message_filter_shows_its_end_and_its_start() {
+        let long = format!("Start {}", WIDE.repeat(4));
+        let typed = in_box(NEW_MESSAGE, &long, &[]);
+        let start = in_box(NEW_MESSAGE, &long, &[KeyCode::Home]);
+        let back = in_box(NEW_MESSAGE, &long, &[KeyCode::Home, KeyCode::End]);
+        for (w, h) in [(120, 30), (80, 24), (60, 20)] {
+            let width = send_text_width(w, h);
+            let row = &search_rows(&typed, w, h)[0];
+            let end = row
+                .strip_prefix("To ")
+                .and_then(|r| r.strip_suffix('▏'))
+                .unwrap_or_else(|| panic!("{w}x{h}: {row:?}"));
+            assert!(long.ends_with(end) && width_of(end) + 6 >= width, "{row:?}");
+            assert!(width_of(row) <= width, "{w}x{h}: {row:?}");
+            let row = &search_rows(&start, w, h)[0];
+            assert!(row.starts_with("To ▏Start a日"), "{w}x{h}: {row:?}");
+            assert!(width_of(row) <= width, "{w}x{h}: {row:?}");
+            assert_eq!(screen(&back, w, h), screen(&typed, w, h), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn an_empty_thread_shows_a_prompt_over_a_focused_reply_box() {
+        for (w, h) in [(120, 30), (80, 24)] {
+            let app = in_box(NEW_THREAD, "", &[]);
+            assert_eq!(app.new_chat, Some("Tobias Ferreira-Lund"));
+            let card_area = thread_card(w, h);
+            let buf = buffer(&app, w, h);
+            let top = text_between(&buf, card_area.top(), card_area.left(), card_area.right());
+            assert!(top.starts_with("╭ Tobias Ferreira-Lund ─"), "{top:?}");
+            let rows = thread_rows(&app, w, h);
+            assert_eq!(rows[0], "Tobias Ferreira-Lund", "{rows:#?}");
+            assert_eq!(rows[1], "Product Manager at Brightkettle", "{rows:#?}");
+            assert!(rows[2].chars().all(|c| c == '─'), "{rows:#?}");
+            // Where the messages go, wrapped to the thread (two rows at 80).
+            let prompt: Vec<&str> = rows[3..]
+                .iter()
+                .take_while(|r| !r.is_empty())
+                .map(String::as_str)
+                .collect();
+            assert_eq!(
+                prompt.join(" "),
+                "Start a conversation with Tobias Ferreira-Lund",
+                "{rows:#?}"
+            );
+            assert_eq!(prompt.len(), if w == 120 { 1 } else { 2 }, "{rows:#?}");
+            let inner = card("", false).inner(card_area);
+            assert_eq!(buf[(inner.x, inner.y + 3)].fg, DIM);
+            assert!(
+                rows[3 + prompt.len()..rows.len() - 3]
+                    .iter()
+                    .all(String::is_empty)
+            );
+            // The reply box, focused, with the cursor and its placeholder.
+            let reply = reply_box(w, h).expect("the box shows");
+            assert_eq!(box_row(&app, reply, w, h), "▏Write a message…");
+            assert_eq!(buf[(reply.left(), reply.top())].fg, LIGHT_BLUE);
+            // The list is as it was: four rows, no Tobias, Maren selected.
+            let list = list_rows(&app, w, h).join("\n");
+            assert!(!list.contains("Tobias"), "{list}");
+            assert!(list.contains("▌● Maren Holt"), "{list}");
+            assert!(header_row(&app, w, h).contains("(2)"));
+        }
+
+        // Typed text shows in the box; a narrow thread wraps the prompt.
+        let app = in_box(NEW_THREAD, "Hello Tobias", &[]);
+        let reply = reply_box(120, 30).expect("the box shows");
+        assert_eq!(box_row(&app, reply, 120, 30), "Hello Tobias▏");
+        let app = in_box(NEW_THREAD, "", &[]);
+        let rows = thread_rows(&app, 60, 20);
+        assert_eq!(
+            rows[3..5],
+            ["Start a conversation with", "Tobias Ferreira-Lund"],
+            "{rows:#?}"
+        );
+
+        // Over Maren Holt's thread, which shows again after Esc.
+        let mut app = in_box(
+            &[
+                KeyCode::Char('4'),
+                KeyCode::Enter,
+                KeyCode::Esc,
+                KeyCode::Char('n'),
+                KeyCode::Down,
+                KeyCode::Enter,
+            ],
+            "Hi",
+            &[],
+        );
+        let rows = thread_rows(&app, 120, 30).join("\n");
+        assert!(rows.contains("Start a conversation with Tobias"), "{rows}");
+        assert!(!rows.contains("caching write-up"), "{rows}");
+        press(&mut app, KeyCode::Esc);
+        let rows = thread_rows(&app, 120, 30).join("\n");
+        assert!(rows.starts_with("Maren Holt"), "{rows}");
+        assert!(rows.contains("caching write-up"), "{rows}");
+        assert!(rows.contains("Press enter to reply"), "{rows}");
+        // With nothing open before, the prompt to select one comes back.
+        let mut app = in_box(NEW_THREAD, "Hi", &[KeyCode::Esc]);
+        assert!(screen(&app, 120, 30).contains("Select a conversation"));
+        press(&mut app, KeyCode::Char('n'));
+        assert!(screen(&app, 120, 30).contains("New message"));
+    }
+
+    #[test]
+    fn a_started_conversation_tops_the_list_and_shows_its_message() {
+        let mut app = in_box(NEW_THREAD, "Hello Tobias", &[KeyCode::Enter]);
+        let list = list_rows(&app, 120, 30);
+        assert!(list[0].starts_with("▌  Tobias Ferreira-Lund"), "{list:#?}");
+        assert!(list[0].ends_with("now"), "{list:#?}");
+        assert_eq!(list[1], "▌  You: Hello Tobias", "{list:#?}");
+        assert!(list[2].starts_with("● Maren Holt"), "{list:#?}");
+        let (author, lines) = last_message(&app, 120, 30);
+        assert_eq!(author, "Jordan Vale · now");
+        assert_eq!(lines, ["Hello Tobias"]);
+        let rows = thread_rows(&app, 120, 30).join("\n");
+        assert!(!rows.contains("Start a conversation"), "{rows}");
+        let reply = reply_box(120, 30).expect("the box shows");
+        assert_eq!(box_row(&app, reply, 120, 30), "▏Write a message…");
+        assert!(header_row(&app, 120, 30).contains("4 Messaging (2)"));
+        // His profile now offers that conversation.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('v'));
+        assert_eq!(
+            footer_at_80(&app),
+            "enter open  m message  esc back  1-5 tabs  q quit"
+        );
+    }
+
+    #[test]
+    fn new_message_footers_fit_80_columns() {
+        let cases = [
+            (
+                in_box(&[KeyCode::Char('4')], "", &[]),
+                "j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit",
+            ),
+            (
+                in_box(NEW_MESSAGE, "", &[]),
+                "type filter  ↑/↓ move  enter open  esc cancel",
+            ),
+            (
+                in_box(NEW_MESSAGE, "Casey", &[]),
+                "type filter  ↑/↓ move  enter open  esc cancel  ←/→ cursor",
+            ),
+            (
+                in_box(NEW_MESSAGE, "zqzq", &[]),
+                "type filter  ↑/↓ move  enter open  esc cancel  ←/→ cursor",
+            ),
+            (
+                in_box(NEW_THREAD, "", &[]),
+                "type write  backspace delete  enter send  esc back to list",
+            ),
+            (
+                in_box(NEW_THREAD, "Hi", &[]),
+                "type write  backspace delete  enter send  esc back to list  ←/→ cursor",
+            ),
+            (
+                network_profile(1, "a"),
+                "m message  esc back  1-5 tabs  q quit",
+            ),
+        ];
+        for (mut app, want) in cases {
+            app.status = None;
+            assert_eq!(footer_at_80(&app), want);
+            assert!(hints_line(&hints(&app)).width() <= 80, "{want}");
+            for (key, what) in hints(&app) {
+                assert_single_width("new message hints", key);
+                assert_single_width("new message hints", what);
+            }
+        }
+        assert_eq!(
+            hints_line(&hints(&in_box(&[KeyCode::Char('4')], "", &[]))).width(),
+            68
+        );
+        // `n new` is only on the Messaging list: not on a thread's reply box,
+        // another tab or a profile.
+        for app in [
+            in_box(&[KeyCode::Char('4'), KeyCode::Enter], "", &[]),
+            App::new(),
+            in_box(&[KeyCode::Char('2')], "", &[]),
+            in_box(&[KeyCode::Char('5')], "", &[]),
+            in_box(&[KeyCode::Char('4'), KeyCode::Char('v')], "", &[]),
+        ] {
+            assert!(!hints(&app).contains(&("n", "new")), "{:?}", hints(&app));
+        }
+        for label in [" New message ", "Start a conversation with "] {
+            assert_single_width("new message", label);
+        }
+    }
+
+    #[test]
+    fn the_new_message_picker_and_empty_thread_stay_inside_their_borders_at_every_size() {
+        let long: String = "日本語 name".repeat(375);
+        let states = [
+            ("picker empty", in_box(NEW_MESSAGE, "", &[])),
+            ("picker long", in_box(NEW_MESSAGE, &long, &[])),
+            (
+                "picker long start",
+                in_box(NEW_MESSAGE, &long, &[KeyCode::Home]),
+            ),
+            ("picker last", in_box(NEW_MESSAGE, "", &[KeyCode::Down; 8])),
+            ("thread empty", in_box(NEW_THREAD, "", &[])),
+            ("thread long", in_box(NEW_THREAD, &long, &[])),
+            (
+                "thread long start",
+                in_box(NEW_THREAD, &long, &[KeyCode::Home]),
+            ),
+            ("thread over a wide post", {
+                let mut app = published_wide();
+                type_str(&mut app, "4n");
+                press(&mut app, KeyCode::Down);
+                press(&mut app, KeyCode::Enter);
+                app
+            }),
+        ];
+        std::thread::scope(|scope| {
+            for (name, app) in &states {
+                scope.spawn(move || {
+                    let mut terminal =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    for width in 1..=140 {
+                        for height in 1..=40 {
+                            terminal.backend_mut().resize(width, height);
+                            terminal
+                                .draw(|f| draw(f, app))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            let what = format!("{name} at {width}x{height}");
+                            let buf = terminal.backend().buffer();
+                            let area = if app.new_message.is_some() {
+                                search_popup(width, height)
+                            } else {
+                                reply_box(width, height).expect("a box")
+                            };
+                            if area.width < 2 || area.height < 2 {
+                                continue;
+                            }
+                            assert_bordered(buf, area, &what);
+                            let inside = card("", true).inner(area);
+                            if inside.width >= 1 && inside.height >= 1 {
+                                let rows = rows_in(buf, area, 1).concat();
+                                assert_eq!(rows.matches('▏').count(), 1, "{what}: {rows:?}");
+                            }
+                            if app.new_chat.is_some() {
+                                let thread = thread_card(width, height);
+                                if thread.width >= 2 && thread.height >= 2 {
+                                    assert_bordered(buf, thread, &what);
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
     }
 }

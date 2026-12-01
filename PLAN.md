@@ -18,11 +18,14 @@ disagree, fix whichever one is wrong. Don't let them drift apart.
   to a conversation, reposting it to the top of your feed, writing a post, accepting or ignoring invitations,
   sending connection requests, saving jobs and applying, narrowing the jobs
   to Remote, Hybrid, On-site or saved ones with a row of filter pills,
-  reading and replying to messages, and clearing notifications. `/` searches people, jobs, posts,
+  reading and replying to messages, starting a conversation with any of
+  your connections (`n` on Messaging, or `m` on their profile), and
+  clearing notifications. `/` searches people, jobs, posts,
   comments and messages and jumps to the result. `v` opens the profile of
   the person under the selection: who they are, what they've done and what
   they've posted, in one place. Every text box (the composer, the comment
-  and reply boxes, search and the Send picker) has a cursor you move with
+  and reply boxes, search, the Send picker and the New message picker) has
+  a cursor you move with
   `←`/`→`, `Home` and `End`, so a typo is fixed where it is, not by deleting
   back to it.
 - One self-contained binary. No network, no files written at runtime and no
@@ -108,8 +111,8 @@ of line. Don't add them. A unit test checks every seed string, every hint and
 every rendered cell.
 
 **Typed text is the exception.** You can type `日本語` or an emoji into the
-composer, the reply box, the comment box, the search box or the Send
-picker's filter, so everything in `ui.rs` that
+composer, the reply box, the comment box, the search box, the Send
+picker's filter or the New message picker's, so everything in `ui.rs` that
 wraps, truncates or measures text uses display width (`width_of`, which is
 ratatui's `Span::width`), never the `char` count. `head` and `tail` keep the longest
 start or end of a string that fits in N columns. `around_cursor` picks the
@@ -149,7 +152,7 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   80 columns. **A hint names only a key that does something right now.**
   Most sets are fixed: Home, My Network, Messaging list and
   Notifications. Jobs' (`jobs_hints`, below), the post view's
-  (`post_view_hints`), a profile's (`profile_hints`, below) and the five
+  (`post_view_hints`), a profile's (`profile_hints`, below) and the six
   text boxes' (`text_box_hints`) are built from the current state. Jobs,
   with details too long for the card, reads
   `j/k move  s save  e easy apply  f filter  1-5 tabs  q quit  J/K scroll`
@@ -159,8 +162,12 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   `j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit`
   (80) with someone else's comment selected, My Network
   `j/k move  a accept  x ignore  c connect  v profile  tab next  1-5 tabs  q quit`
-  (80) and Messaging `j/k move  enter open  v profile  tab next  1-5 tabs  q quit`
-  (61). To make room for `r repost`, Home dropped `tab next` and the post
+  (80) and Messaging
+  `j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit`
+  (68). `n new` goes right after `enter open`, the two ways to open a
+  thread; Messaging had 19 columns to spare, so it gives nothing up. It
+  shows only on the list: in the reply box `n` is typed. To make room for
+  `r repost`, Home dropped `tab next` and the post
   view `1-5 tabs`. To make room for `v profile` (11 columns), Home dropped
   `1-5 tabs` too (74 + 11 would be 85). Both keys still work there. My
   Network had exactly 11 columns to spare, so it gives nothing up.
@@ -201,7 +208,7 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   - **The text boxes' footers** are fixed sets plus `←/→ cursor`, last,
     once the box holds text: in an empty box the arrows have nowhere to go,
     as `j/k comments` needs two comments. It says `cursor`, not `move`,
-    because search and the Send picker already say `↑/↓ move` for their
+    because search and the two pickers already say `↑/↓ move` for their
     results. Going last, it is the first thing a narrow footer cuts, so a
     footer too narrow for it reads as it did before the cursor could move
     (the reason `J/K scroll` is last on Jobs). With text the composer reads
@@ -211,11 +218,14 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     the reply box
     `type write  backspace delete  enter send  esc back to list  ←/→ cursor`
     (72), search `type search  ↑/↓ move  enter open  esc close  ←/→ cursor`
-    (58) and the Send picker
-    `type filter  ↑/↓ move  enter send  esc cancel  ←/→ cursor` (59).
+    (58), the Send picker
+    `type filter  ↑/↓ move  enter send  esc cancel  ←/→ cursor` (59) and
+    the New message picker, which follows it,
+    `type filter  ↑/↓ move  enter open  esc cancel  ←/→ cursor` (59). An
+    empty thread's reply box reads like any reply box.
     `Home`, `End` and `Delete` aren't hinted: `home/end jump` would take 15
     columns more, which pushes the composer (85), the comment box (81) and
-    the reply box (87) past 80, and the five boxes read alike this way.
+    the reply box (87) past 80, and the six boxes read alike this way.
   - A narrower terminal cuts every set on the
   right. `J/K scroll` comes last so that a Jobs footer narrower than 72
   columns shows the set without it: everything up to `q quit` from 60
@@ -223,21 +233,24 @@ The screen is a header (3 rows), a body, and a footer (1 row).
 - **Selection:** the selected list row has a blue `▌` bar and a highlighted
   background. The selected feed card and the focused box have a light blue
   border. Lists scroll only once the selection would fall off the bottom.
-- **Overlays** (the composer, search and the Send picker) clear their box
+- **Overlays** (the composer, search, the Send picker and the New message
+  picker) clear their box
   with `clear_overlay`, which also blanks a double-width character just left
   of the box. The terminal draws both halves of such a character, and
   ratatui's buffer diff skips the cell after it, so the box's left border
   cell was never sent: with a published post of wide text under the left
   edge, the border went missing in about 300 rows across sizes, first at
   134×13.
-- **Text boxes** (the composer, the comment box, the reply box, search and
-  the Send picker, and the top bar's search box while search is open) draw
+- **Text boxes** (the composer, the comment box, the reply box, search, the
+  Send picker and the New message picker, and the top bar's search box
+  while search is open) draw
   a light blue `▏` at the cursor (`TextField::cursor`, see "App state"). It
   goes between two characters, never over one, so it takes a column of its
   own, the column each box always kept for it. An empty box shows the
   cursor and its placeholder as it always did.
-  - **One-line boxes** (the top bar, search's input row, the Send filter,
-    the comment box and the reply box) show the part of the text that
+  - **One-line boxes** (the top bar, search's input row, the Send and New
+    message filters, the comment box and the reply box) show the part of
+    the text that
     `around_cursor` picks from the text, the cursor and the width, storing
     nothing: the end of the text (`tail`) while that keeps at least a third
     of the width before the cursor, or when the whole text fits; otherwise
@@ -257,7 +270,7 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     row and one column inside its border and padding, its `▏` is on
     screen, however small the terminal. Everything else in the box gives
     way first:
-    - search and the Send picker split their input row off first
+    - search and the two pickers split their input row off first
       (`input_first`), so when the overlay has room inside for only one row
       (on a 9-row terminal), that row is the query or the filter, not the
       rule or the post line;
@@ -265,9 +278,9 @@ The screen is a header (3 rows), a body, and a footer (1 row).
       the label is cut (`head`) to leave the cursor its column;
     - the composer drops its blank line, then its `Jordan Vale · Post to
       Anyone` line, when its inside is too short for them and a draft row;
-    - an open thread splits its 3-row reply box off first (`thread_areas`),
-      so on a short thread the reply box stays whole and the name, rule and
-      messages give way.
+    - an open thread, empty or not, splits its 3-row reply box off first
+      (`thread_areas`), so on a short thread the reply box stays whole and
+      the name, rule and messages give way.
 
     At normal sizes (an overlay with 3 rows inside, a composer with 3, a
     thread with 6) every box is laid out exactly as before.
@@ -623,6 +636,115 @@ A conversation list (34 columns, at most half the width) and the open thread.
   if that conversation is the open thread it shows at the bottom, wrapped in
   full. Sending doesn't mark the conversation read or unread, reorder the
   list, move the cursor, open a thread or touch the reply draft.
+- **New message (n):** `n` with the list focused opens a "New message" box
+  over the body, as LinkedIn's pencil button does, to write to any of your
+  connections, not just the four you already talk to. Captured from the
+  real binary in a 120×30 tmux pane after `4` and `n`:
+
+  ```
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ in    ⌕ Search                                 1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ╭ Messaging ─────────────────────╮╭ Conversation ──────────────────────────────────────────────────────────────────────╮
+  │ ▌● Maren Holt     ╭ New message ─────────────────────────────────────────────────────────────────╮                   │
+  │ ▌  Ha. Want to pai│ To Type a name▏                                                              │                   │
+  │  ● Ravi Tenorio   │ ──────────────────────────────────────────────────────────────────────────── │                   │
+  │    No agenda, just│ ▌Maren Holt                                                                  │                   │
+  │    Ines Okonkwo   │ ▌Staff Engineer at Quillfeather Systems                                      │                   │
+  │    You: Thanks Ine│  Tobias Ferreira-Lund                                                        │                   │
+  │    Felix Abernathy│  Product Manager at Brightkettle                                             │                   │
+  │    On to the next │  Ines Okonkwo                                                                │                   │
+  │                   │  Technical Recruiter at Harborline Talent                                    │                   │
+  │                   │  Casey Lindqvist                                                             │                   │
+  │                   │  Design Lead at Pinecrest Studio                                             │                   │
+  │                   │  Ravi Tenorio                                                                │                   │
+  │                   │  Engineering Manager at Quillfeather Systems                                 │                   │
+  │                   │  Hana Sorensen                                                               │                   │
+  │                   │  Data Scientist at Brightkettle                                              │                   │
+  │                   │  Felix Abernathy                                                             │                   │
+  │                   │  Software Engineering Intern at Quillfeather Systems                         │                   │
+  │                   │  Lucia Brandt                                                                │                   │
+  │                   │  Workplace Experience Manager at Quillfeather Systems                        │                   │
+  │                   │  Wendell Achterberg                                                          │                   │
+  │                   │  Founder at Tinderbox Robotics                                               │                   │
+  │                   │                                                                              │                   │
+  │                   │                                                                              │                   │
+  │                   ╰──────────────────────────────────────────────────────────────────────────────╯                   │
+  ╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯
+   type filter  ↑/↓ move  enter open  esc cancel
+  ```
+
+  It is drawn like the Send picker (`render_new_message`): sized and placed
+  like the search overlay (`search_area`), cleared with `clear_overlay`,
+  then the same filter row (`send_input`: `To `, the filter around the
+  cursor, or the dim `Type a name` and the cursor), a rule, and the list.
+  The list is your connections now (`App::connections`): every member with
+  `connected` set, in `members()` order, so an invitation accepted a moment
+  ago is there, last. You are never listed, and neither are pending
+  invitations, ignored ones or suggestions. Each row is the name, with the
+  filter's first match bold as in the Send picker, then the headline cut
+  with `…`. `No matches` when nothing matches. The selected row gets the
+  usual `▌` bar and background, and the list scrolls to it (`render_list`):
+  at 80×24 seven of the nine fit.
+- **Picking someone:** `Enter` closes the picker. Someone you already talk
+  to gets their conversation opened exactly as `Enter` on its row opens it:
+  selected, marked read, reply draft cleared, reply box focused. Nothing is
+  added. Anyone else gets an **empty thread** on the right: their name and
+  headline, the rule, a dim `Start a conversation with <name>` (wrapped to
+  the thread) where the messages go, and the reply box, focused. Captured
+  after `tob` and `Enter`:
+
+  ```
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ in    ⌕ Search                                 1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ╭ Messaging ─────────────────────╮╭ Tobias Ferreira-Lund ──────────────────────────────────────────────────────────────╮
+  │ ▌● Maren Holt               1h ││ Tobias Ferreira-Lund                                                               │
+  │ ▌  Ha. Want to pair on the ca… ││ Product Manager at Brightkettle                                                    │
+  │  ● Ravi Tenorio             5h ││ ────────────────────────────────────────────────────────────────────────────────── │
+  │    No agenda, just catching u… ││ Start a conversation with Tobias Ferreira-Lund                                     │
+  │    Ines Okonkwo             1d ││                                                                                    │
+  │    You: Thanks Ines, I'll kee… ││                                                                                    │
+  │    Felix Abernathy          2d ││                                                                                    │
+  │    On to the next typo.        ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││                                                                                    │
+  │                                ││ ╭ Reply ─────────────────────────────────────────────────────────────────────────╮ │
+  │                                ││ │ ▏Write a message…                                                              │ │
+  │                                ││ ╰────────────────────────────────────────────────────────────────────────────────╯ │
+  ╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯
+   type write  backspace delete  enter send  esc back to list
+  ```
+
+  The empty thread is not a conversation yet: the list, its selection, the
+  Messaging badge, search and the Send picker's recipients are as they
+  were, and the thread it covers (the one that was open, or none) is still
+  `open_chat` underneath.
+- **The first message** (`Enter` with a reply that isn't blank) creates the
+  conversation at the **top** of the list, holding that message from you,
+  read, with their name and headline from their profile, as LinkedIn puts
+  the newest conversation first. It becomes the selected and open thread,
+  and the reply box clears and keeps focus. Every other conversation moves
+  down one row. From then on it is an ordinary conversation: replies
+  append, search finds its messages and jumps to it, the Send picker offers
+  it (first, being first in the list), and `m` on their profile opens it.
+  A blank reply does nothing, as in any thread.
+- **Leaving without sending:** `Esc` in the empty thread discards the draft
+  and the thread. Focus goes back to the list, and the right side shows
+  what it showed before `n`: the thread that was open, or "Select a
+  conversation". No empty conversation is ever added. Switching tabs drops
+  it too, though from the reply box only `Esc` gets you out.
 
 ### Notifications
 
@@ -797,13 +919,14 @@ full-width card:
   right of the name row, as the buttons do on a My Network row and drawn by
   the same helpers: `Ignore   Accept` for a pending invitation
   (`invitation_buttons`), `+ Connect` or `◷ Pending` for a suggestion
-  (`connect_button`), and a ` Message ` button, white on blue, for someone
-  you have a conversation with. When the whole name, the degree and the
+  (`connect_button`), and a ` Message ` button, white on blue, for any
+  connection: someone you have a conversation with, or a connection you've
+  never messaged, including an invitation you've just accepted. When the
+  whole name, the degree and the
   action don't fit on one row with two columns between, the action gets a
   row of its own under the location. Narrower still, the name is cut with
   `…` and the degree kept (`Theo Vasq… · 2nd`). Someone with no action (you,
-  an accepted or ignored invitation, a connection you've never messaged)
-  shows none.
+  an ignored invitation) shows none.
 - **About:** the member's few sentences, word-wrapped.
 - **Experience:** two lines per role, newest first: the title in bold, then
   `Company · 2021 - present` dim. The first role is the current one and
@@ -836,11 +959,13 @@ profile now. `j/k posts` shows only with two posts or more in Activity (with
 one there's nothing to move to), and `enter open` only with at least one.
 Then comes just the action the top card offers: `a accept  x ignore`
 (invitation), `c connect` or `c withdraw` (suggestion, by its state),
-`m message` (conversation), or nothing. Last comes
-`esc back  1-5 tabs  q quit`, which always work. So Noor Haddad's profile
-reads `a accept  x ignore  esc back  1-5 tabs  q quit`, Maren Holt's (one
-post) `enter open  m message  esc back  1-5 tabs  q quit`, and an accepted
-invitation's just `esc back  1-5 tabs  q quit`. The longest possible, an
+`m message` (a connection, with a conversation or without one: the
+` Message ` button shows exactly when `m` does something), or nothing. Last
+comes `esc back  1-5 tabs  q quit`, which always work. So Noor Haddad's
+profile reads `a accept  x ignore  esc back  1-5 tabs  q quit`, Maren
+Holt's (one post) `enter open  m message  esc back  1-5 tabs  q quit`, an
+accepted invitation's `m message  esc back  1-5 tabs  q quit`, and an
+ignored one's just `esc back  1-5 tabs  q quit`. The longest possible, an
 invitation with two posts, is 71 columns. The seed never has that: no
 invitation posts.
 
@@ -900,9 +1025,12 @@ struct Role         { title, company, years }
 - **`Member::connected` is the only stored degree.** It is `true` in the seed
   for the nine post authors (and so the four conversation partners) and
   `false` for the invitations and suggestions, and accepting an invitation
-  sets it. Ignoring one leaves it `false`.
+  sets it. Ignoring one leaves it `false`. It is also who you can write to:
+  the New message picker lists the members with it set, and their profiles
+  show ` Message `.
 - **Seed:** you are "Jordan Vale" with 312 connections. 9 posts, 5 news items,
-  3 invitations, 4 suggestions, 6 jobs (1 saved), 4 conversations (2 unread),
+  3 invitations, 4 suggestions, 6 jobs (1 saved), 4 conversations (2 unread;
+  five of your nine connections have none until you write to them),
   5 notifications (3 unread) and 16 members, each with a real city, a few
   sentences of About and two roles. Companies (Quillfeather Systems,
   Brightkettle, Pinecrest Studio, Harborline, Tinderbox Robotics, Larkspur
@@ -921,10 +1049,12 @@ struct Role         { title, company, years }
 | `job_filter: JobFilter` | `All`, `Remote`, `Hybrid`, `OnSite` or `Saved`: which jobs the Jobs list shows. Not persisted, but kept like a selection |
 | `job_scroll` | lines of the Jobs details card scrolled off the top, never more than `job_scroll_max`. Back to 0 when the selected job changes, kept like a selection otherwise |
 | `job_scroll_max` | how far the selected job's details can scroll on the current screen, set by `fit_job_details` |
-| `open_chat: Option<usize>` | the thread shown in Messaging. `None` until you press Enter |
+| `open_chat: Option<usize>` | the thread shown in Messaging. `None` until you press Enter. Kept, hidden, while an empty thread covers it |
+| `new_chat: Option<&'static str>` | the connection whose empty thread is open (picked in the New message picker, or `m` on their profile, with no conversation yet). `Some` only in `Mode::Reply` on Messaging. The first message turns it into a conversation; `Esc` and `set_tab` drop it |
 | `draft`, `reply`, `comment_draft` | composer, reply box and comment box: each a `TextField`, the text and its cursor |
 | `search: Option<Search>` | `Some { query, selected }` while search is open. `query` is a `TextField`, `selected` indexes `App::search_hits` |
 | `send: Option<SendPicker>` | `Some { query, selected }` while the Send picker is open. `query` is the filter, a `TextField`, and `selected` indexes `App::send_recipients` |
+| `new_message: Option<NewMessagePicker>` | `Some { query, selected }` while the New message picker is open. `query` is the filter, a `TextField`, and `selected` indexes `App::connections` |
 | `profile_page: Option<ProfilePage>` | `Some { name, post }` while a profile is open over the current tab and mode. `name` is whose (a member's or yours), `post` indexes `App::activity(name)` |
 | `status: Option<&'static str>` | toast text. Every toast is a fixed string. Cleared on the next key press |
 | `should_quit` | checked by the event loop in `main.rs` |
@@ -1017,7 +1147,7 @@ struct Role         { title, company, years }
   `char` boundary, so no slice at it can panic. Its fields are private:
   `text()`, `cursor()` and `is_empty()` read it, `clear()` empties it with
   the cursor at 0, and `TextField::from(&str)` (used by tests) puts the
-  cursor at the end. `TextField::on_key` does all the editing for all five
+  cursor at the end. `TextField::on_key` does all the editing for all six
   boxes (see "Text boxes" in "Key bindings") and reports what happened as an
   `Edit`: `Changed` when the text changed, `Unchanged` when it didn't (the
   cursor may have moved, or the key did nothing), or the key it leaves to
@@ -1027,14 +1157,15 @@ struct Role         { title, company, years }
   `Delete` removes it whole. (A `char` isn't always what you'd call a
   character: an emoji with a skin tone, or a letter with a combining accent,
   is two or more steps.)
-- **One filter box for search and the picker.** `Search` and `SendPicker`
-  are both `FilterBox { query, selected }`, with `query` a `TextField`.
+- **One filter box for search and the pickers.** `Search`, `SendPicker` and
+  `NewMessagePicker` are all `FilterBox { query, selected }`, with `query` a
+  `TextField`.
   `FilterBox::on_key(key, len)` hands the key to `TextField::on_key`, then:
   `Changed` selects the first item again, while `Unchanged` (a cursor move,
   or `Backspace` at the start or `Delete` at the end) keeps the selection;
   `↑`/`↓` move, stopping at 0 and `len - 1`. It hands `Enter` and `Esc` back
-  as a `BoxKey`, and `on_search_key` and `on_send_key` decide what they do
-  (jump or send, close).
+  as a `BoxKey`, and `on_search_key`, `on_send_key` and
+  `on_new_message_key` decide what they do (jump, send or open, close).
 - **Search sits on top of `mode`.** Opening it leaves `tab`, `mode` and every
   selection alone, so Esc (`search = None`) puts back exactly what was there,
   including the post view and its selected comment.
@@ -1048,6 +1179,44 @@ struct Role         { title, company, years }
   indexes of the conversations whose `name.to_lowercase()` contains
   `search_needle(filter)`, in list order. Headlines and messages aren't
   matched. A filter that is empty once trimmed lists every conversation.
+- **The New message picker sits on top of `mode`** too, after the Send
+  picker in `on_key`'s order (search, the Send picker, the New message
+  picker, the profile, then the mode). `n` opens it from
+  `on_messaging_key`, so only on Messaging with the list focused, never
+  over a profile or from the reply box. It leaves `tab`, `mode` and every
+  selection alone, so `Esc` puts back exactly what was there. No other
+  overlay can be open with it: `/`, `s` and `n` are typed into it, and
+  `n` into search and the reply box.
+- **Connections** are never stored either. `App::connections(filter)`
+  returns the indexes into `members` of the members with `connected` set
+  whose `name.to_lowercase()` contains `search_needle(filter)`, in
+  `members` order, so accepting an invitation adds them at once. Headlines
+  aren't matched. `members` never holds you.
+- **Messaging someone** (`message(name)`) is what `Enter` in the New
+  message picker and `m` on a profile both do. With a conversation, it is
+  `go_to_conversation`. For a connection without one, it switches to
+  Messaging (`set_tab`, which closes a profile), clears `reply`, sets
+  `new_chat` and focuses the reply box; `chat_sel`, `open_chat` and
+  `conversations` stay as they were. Anyone else (a pending invitation, a
+  suggestion, you) gets nothing.
+- **The empty thread** is `new_chat` over `Mode::Reply`. `ui` draws it in
+  place of `open_chat`, which keeps the thread it covers. `Esc` in the
+  reply box clears `new_chat` with the draft, so the covered thread (or
+  none) shows again; `set_tab` and `open_conversation` clear it too, so it
+  never outlives `Mode::Reply`.
+- **Starting a conversation** (`start_conversation`, the first `Enter` in
+  an empty thread with a non-blank reply) inserts
+  `Conversation { name, headline, messages: [the reply], unread: false }`
+  at index 0 of `conversations`, the headline from the member, then clears
+  `new_chat` and sets `chat_sel` and `open_chat` to 0. Inserting at the
+  front shifts every other conversation's index by one, as publishing
+  shifts `posts`. Indexes into `conversations` are stored in only two
+  places, `chat_sel` and `open_chat`, and both are set to the new one.
+  Everything else that names a conversation by index is computed when
+  asked (`search_hits`, `send_recipients`, `profile_action`,
+  `conversation_of`), and the overlays whose `selected` indexes such a
+  list (search, the Send picker) can't be open while the reply box has
+  focus. So nothing is left pointing at the wrong conversation.
 - **Sending** (`send_post`) closes the picker and pushes a `Message` from you
   at age 0 onto the end of the recipient's messages, where the recipient is
   the selected row of the filtered list. The body is `Shared a post by
@@ -1060,9 +1229,9 @@ struct Role         { title, company, years }
   the post's reactions, like state or comments, or `post_sel`. Sending the
   same post twice sends two messages. Messages are searched, so
   `shared a post` then finds the recipient's conversation.
-- **Switching tabs** (with `1`-`5`, `Tab` or `BackTab`) closes the post view
-  and the profile page, so coming back to Home shows the feed with the same
-  post selected.
+- **Switching tabs** (with `1`-`5`, `Tab` or `BackTab`) closes the post view,
+  the profile page and an empty thread, so coming back to Home shows the
+  feed with the same post selected.
   Entering Notifications from another tab copies each `unread` into `is_new`
   and clears `unread`. Leaving it clears `is_new`. Pressing `5` while already
   there changes nothing.
@@ -1094,8 +1263,10 @@ struct Role         { title, company, years }
   gets nothing, not even a toast. Reactions, like state, `post_sel` and the
   other posts' comments don't change.
 - **Opening a conversation** (`open_conversation`) is shared by `Enter` on
-  Messaging and a search jump: it marks `chat_sel`'s conversation read, sets
-  `open_chat`, clears `reply` and focuses the reply box (`Mode::Reply`).
+  Messaging, a search jump, `m` and picking someone you talk to in the New
+  message picker: it marks `chat_sel`'s conversation read, sets
+  `open_chat`, clears `new_chat` and `reply` and focuses the reply box
+  (`Mode::Reply`).
 - **A profile sits on top of `mode`,** like search. `v` (or `Enter` on My
   Network) sets `profile_page` and leaves `tab`, `mode` and every selection
   alone, so Esc (`profile_page = None`) puts back exactly what was there,
@@ -1110,8 +1281,9 @@ struct Role         { title, company, years }
   you). `App::profile_action(name)` looks the name up in the live lists:
   `Invitation(i)` while they're in `invitations`, `Suggestion(i)` while in
   `suggestions` (`+ Connect` or `◷ Pending` from its `pending`), otherwise
-  `Message(chat)` when you have a conversation with them, and nothing for
-  you. `App::activity(name)` is the indexes of their posts in `posts`, which
+  `Message(chat)` when you have a conversation with them, `NewMessage` for
+  any other connection (both draw ` Message ` and hint `m message`), and
+  nothing for you or anyone else. `App::activity(name)` is the indexes of their posts in `posts`, which
   is newest first, so a post you publish goes first in your Activity at
   once. Counts are read from the posts when drawn.
 - **Accepting, ignoring and connecting share one function.**
@@ -1120,26 +1292,27 @@ struct Role         { title, company, years }
   has. My Network calls it with the selected row, a profile with the
   person's own row (`network_item_of(name)`), or `None`, which does nothing
   but the clamp. Accepting also sets `connected`, so the open profile shows
-  `1st` and no action at once. A profile opened from My Network is the
+  `1st` and ` Message ` at once. A profile opened from My Network is the
   selected row's, so after `a` or `x` there and Esc, the list shows the same
   selection as `a` or `x` on the row would.
 - **The routes out are shared too.** `go_to_post(i, mode)` (Home, on post
   `i`'s own card via `card_of`, then `mode`) is what search's post and
   comment jumps and `Enter` on Activity (`PostDetail { comment: 0 }`) use.
   `go_to_conversation(chat)` (Messaging, `chat_sel = chat`, then
-  `open_conversation`) is what search's conversation jump and `m` use.
+  `open_conversation`) is what search's conversation jump uses, and
+  `message(name)` (above) what `m` and the New message picker use.
 - **Text boxes:** a key is typed when it is `KeyCode::Char` without Ctrl or
   Alt. Shift is fine. Every place that empties a box (`Esc`, publishing,
-  posting a comment, sending a reply, `c`, `open_conversation`, and opening
-  search or the picker, which start from `FilterBox::default()`) leaves it
-  with empty text and the cursor at 0.
+  posting a comment, sending a reply, `c`, `open_conversation`, opening an
+  empty thread, and opening search or either picker, which start from
+  `FilterBox::default()`) leaves it with empty text and the cursor at 0.
 
 ## Key bindings
 
 **Global:** Ctrl-C quits from any mode, including the text boxes.
 
-Everywhere except the composer, the reply box, the comment box, search and
-the Send picker:
+Everywhere except the composer, the reply box, the comment box, search, the
+Send picker and the New message picker:
 
 | Key | Action |
 |---|---|
@@ -1171,23 +1344,25 @@ Per tab:
 | Jobs | `J` / `K` | scroll the details down / up one line (Shift-j / Shift-k), stopping at the top and where the description ends on the last row |
 | Jobs | `f` | next filter: All → Remote → Hybrid → On-site → Saved → All. The selected job stays if the new filter shows it, otherwise its first job is selected. Also on an empty list |
 | Messaging | `Enter` | open the selected conversation, mark it read, focus the reply box |
+| Messaging | `n` | open the New message picker over the list (from the list, not the reply box) |
 | Messaging | `v` | open the profile of the selected conversation's person (the one under the cursor, not the open thread), from the list |
 
 `v` does nothing on Jobs and Notifications, and on a profile. `f` does
 nothing on Home (feed and post view), My Network, Messaging, Notifications
-and a profile, not even a toast. On Jobs with an empty filtered list, `s`,
+and a profile, not even a toast. `n` does nothing on Home (feed and post
+view), My Network, Jobs, Notifications and a profile, not even a toast. On Jobs with an empty filtered list, `s`,
 `e`, `j`, `k`, `J` and `K` do nothing, not even a toast; `f` still works.
 
 **Profile:** keys go to the profile, never to the tab and mode under it, so
-`l`, `r`, `s`, `p`, `e`, `f`, `J`, `K` and `v` do nothing there.
+`l`, `r`, `s`, `p`, `e`, `f`, `J`, `K`, `v` and `n` do nothing there.
 
 | Key | Action |
 |---|---|
 | `j`/`↓`, `k`/`↑` | move through Activity, stopping at both ends |
 | `Enter` | go to the selected Activity post: Home, on the post's own card (never a repost), in the post view with its first comment selected, the route a search jump to a comment takes. Nothing with no Activity |
-| `a` / `x` | accept / ignore their pending invitation, exactly as on My Network (same toasts, connections, badge and clamped `network_sel`). The profile stays open: accepted, it shows `1st` and no action; ignored, `2nd` and no action |
+| `a` / `x` | accept / ignore their pending invitation, exactly as on My Network (same toasts, connections, badge and clamped `network_sel`). The profile stays open: accepted, it shows `1st` and ` Message `; ignored, `2nd` and no action |
 | `c` | connect to / withdraw from their suggestion, as on My Network. The button follows at once |
-| `m` | open your conversation with them, as `Enter` on Messaging does (`open_conversation`: Messaging, marked read, reply draft cleared, reply box focused). Nothing without a conversation |
+| `m` | message them (`message`): your conversation with them opens as `Enter` on Messaging opens it (`open_conversation`: Messaging, marked read, reply draft cleared, reply box focused); a connection without one gets an empty thread on Messaging, exactly as picking them in the New message picker does. That includes an invitation you've just accepted there. Nothing on a pending invitation, a suggestion or your own profile |
 | `Esc` | close the profile, back to exactly the tab, mode and selections it was opened from |
 | `/` | search over the profile. Esc from search returns to it; a jump closes it |
 | `1`-`5`, `Tab`, `Shift-Tab` | switch tab, closing the profile, as from the post view |
@@ -1195,7 +1370,9 @@ and a profile, not even a toast. On Jobs with an empty filtered list, `s`,
 
 `a`, `x` and `c` do nothing, not even a toast, when the person isn't a
 pending invitation (`a`, `x`) or a suggestion (`c`): on a connection's
-profile, your own, or after accepting or ignoring.
+profile, your own, or after accepting or ignoring. `m` does nothing, not
+even a toast, where no ` Message ` shows: a pending or ignored invitation,
+a suggestion, and you.
 
 `a`/`x` on a suggestion and `c` on an invitation do nothing, not even a
 toast. `s` does nothing on My Network, Messaging and Notifications. `r` does
@@ -1203,8 +1380,9 @@ nothing on My Network, Jobs, Messaging and Notifications. On a repost card,
 `l`, `Enter`, `s` and, in its post view, `c` and `x` act on the original. `J` and
 `K` do nothing off Jobs, including in the post view. Opening Notifications by any route marks them all read.
 
-**Text boxes:** the composer, the comment box, the reply box, search and the
-Send picker edit their text the same way (`TextField::on_key`):
+**Text boxes:** the composer, the comment box, the reply box, search, the
+Send picker and the New message picker edit their text the same way
+(`TextField::on_key`):
 
 | Key | Action |
 |---|---|
@@ -1218,13 +1396,13 @@ Every Ctrl- or Alt-modified key does nothing in a text box, the arrows,
 `Home`, `End`, `Delete`, `Backspace`, `Enter` and `Esc` included, and
 Ctrl-C still quits. (Before the boxes shared `TextField`, the composer and
 the reply box let a modified `Enter`, `Esc` or `Backspace` through; now they
-are like the other three.) `Tab` and `BackTab` do nothing. Every box opens
+are like the others.) `Tab` and `BackTab` do nothing. Every box opens
 empty with the cursor at 0, and is that again whenever it is emptied.
 Outside the text boxes `←`, `→`, `Home`, `End` and `Delete` do nothing, as
 before.
 
 **Composer:** every printable key, including `q`, `j`, `k`, `J`, `K`, `l`,
-`1`-`5`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `v` and `m`, is typed, and the text
+`1`-`5`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `v`, `m` and `n`, is typed, and the text
 edits as above. `Enter` publishes the draft as edited
 and toasts "Post published", or toasts "Write something first" and stays open
 when the draft is empty or only whitespace. `Esc` discards the draft. `↑`,
@@ -1232,8 +1410,8 @@ when the draft is empty or only whitespace. `Esc` discards the draft. `↑`,
 
 **Search:** a text box like the composer. Every printable key without Ctrl
 or Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `p`, `a`, `x`, `c`,
-`s`, `e`, `f`, `r`, `v`, `m`, `/` and `1`-`5`, and does nothing else (`J`/`K` on Jobs don't
-scroll, and `f` doesn't filter). The query edits as in "Text boxes" above; `Backspace` at the
+`s`, `e`, `f`, `r`, `v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (`J`/`K` on Jobs don't
+scroll, `f` doesn't filter, and `n` over Messaging opens no picker). The query edits as in "Text boxes" above; `Backspace` at the
 start, on an empty query too, does nothing (search stays open). `↓`/`↑`
 move through the results, stopping at both ends. Any change to the query
 selects the first result again; only a real change counts, so moving the
@@ -1257,7 +1435,7 @@ nothing (Ctrl-C still quits).
 
 **Comment box:** a text box like search. Every printable key without Ctrl or
 Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `c`, `x`, `p`, `f`, `r`,
-`v`, `m`, `/` and `1`-`5`, and does nothing else (no quit, comment move, like, delete,
+`v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (no quit, comment move, like, delete,
 repost, composer, search or tab switch). The draft edits as in "Text boxes"
 above, and `←`/`→` move the cursor, not the selected comment; `Backspace` at
 the start, on an empty draft too, does nothing (the box keeps focus).
@@ -1270,7 +1448,7 @@ nothing (Ctrl-C still quits).
 
 **Send picker:** a text box like search. Every printable key without Ctrl
 or Alt is typed into the filter, including `q`, `j`, `k`, `J`, `K`, `l`, `c`,
-`x`, `p`, `s`, `f`, `r`, `v`, `m`, `/` and `1`-`5`, and does nothing else (no
+`x`, `p`, `s`, `f`, `r`, `v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (no
 quit, tab switch, move, like, comment box, delete, repost, composer or search). The filter edits as in
 "Text boxes" above; `Backspace` at the start, on an empty filter too, does
 nothing (the picker stays open). `↓`/`↑` move through the recipients,
@@ -1282,11 +1460,31 @@ matches" and keeps the picker open with the filter as typed. `Esc` closes it
 and discards the filter. `Tab`, `BackTab` and every Ctrl- or Alt-modified key,
 the arrows included, do nothing (Ctrl-C still quits).
 
-**Reply box:** printable keys, `J`, `K`, `f`, `r`, `v` and `m` included, are typed the same way, and the
+**New message picker:** a text box like the Send picker. Every printable
+key without Ctrl or Alt is typed into the filter, including `q`, `j`, `k`,
+`J`, `K`, `l`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `p`, `v`, `m`, `n`, `/` and
+`1`-`5`, and does nothing else (no quit, tab switch, move, profile, search
+or second picker). The filter edits as in "Text boxes" above; `Backspace`
+at the start, on an empty filter too, does nothing (the picker stays open).
+`↓`/`↑` move through your connections, stopping at both ends, and any
+change to the filter selects the first one again, while moving the
+cursor, `Backspace` at the start and `Delete` at the end keep it. `Enter`
+closes the picker and messages the selected connection (`message`): their
+conversation opens as `Enter` on its row opens it, or, without one, their
+empty thread opens with the reply box focused. With no matches it toasts
+"No matches" and keeps the picker open with the filter as typed. `Esc`
+closes it, discards the filter and changes nothing else. `Tab`, `BackTab`
+and every Ctrl- or Alt-modified key, the arrows included, do nothing
+(Ctrl-C still quits).
+
+**Reply box:** printable keys, `J`, `K`, `f`, `r`, `v`, `m` and `n` included, are typed the same way, and the
 reply edits as in "Text boxes" above. `Enter` appends the reply as edited
-(trimmed) to the thread as yours, clears the box and keeps focus. An empty
-or whitespace-only reply does nothing. `Esc` discards the text and returns
-focus to the list. `↑`, `↓`, `Tab` and `BackTab` do nothing.
+(trimmed) to the thread as yours, clears the box and keeps focus; in an
+empty thread the first one creates the conversation at the top of the list
+and opens it (see "Messaging"). An empty or whitespace-only reply does
+nothing. `Esc` discards the text and returns focus to the list; in an empty
+thread it discards the thread too, and the thread open before shows again.
+`↑`, `↓`, `Tab` and `BackTab` do nothing.
 
 ## Files
 
@@ -1298,7 +1496,8 @@ workedin/
   src/
     main.rs     ratatui::init()/restore() plus cursor::Show, the panic hook, the event loop
                 (which fits the job details scroll to the screen before each frame)
-    app.rs      state, key handling, badges, search, sending, profiles. No rendering, no I/O
+    app.rs      state, key handling, badges, search, sending, messaging, profiles. No
+                rendering, no I/O
     data.rs     seed profile, posts, news, people, jobs, conversations, notifications,
                 and one member profile per person
     ui.rs       draw(frame, &App): all rendering, pure
@@ -1348,9 +1547,9 @@ normal screen. The injected panic was then removed.
 
 ## Testing
 
-210 unit tests, run with `cargo test` (about 25 s):
+232 unit tests, run with `cargo test` (about 25 s):
 
-- **`app.rs`** (109), on the seed data:
+- **`app.rs`** (124), on the seed data:
   - Like adds 1 to reactions and a second press restores the count.
   - The post view opens on Enter, `j`/`k` walk its comments, and Esc returns
     to the same post. Switching tabs closes it.
@@ -1573,8 +1772,8 @@ normal screen. The injected panic was then removed.
       tab, and `1` then shows the feed on the same post. A search jump from
       a profile goes to the result and closes it.
     - Accepting Baptiste Moreau on his profile: "Invitation accepted",
-      313 connections, badge 2, the profile still open, now `1st` with no
-      action; then `a`, `x`, `c` and `m` do nothing. After Esc, `world`
+      313 connections, badge 2, the profile still open, now `1st` with
+      `NewMessage` (` Message `); then `a`, `x` and `c` do nothing. After Esc, `world`
       equals `a` on his row in My Network, selection included. Ignoring
       Noor Haddad: "Invitation ignored", 312, `2nd`, no action, and a second
       `a` does nothing.
@@ -1588,9 +1787,9 @@ normal screen. The injected panic was then removed.
     - `m` on Ravi Tenorio's profile from the feed: Messaging, `chat_sel` and
       `open_chat` 1, read, badge 1, `Reply`, the stale draft cleared, and
       `world` equal to `Enter` on him in Messaging. From Messaging it opens
-      Felix Abernathy's thread over Maren Holt's. On Tobias Ferreira-Lund
-      (a connection without a conversation) and Saoirse Kimura it does
-      nothing.
+      Felix Abernathy's thread over Maren Holt's. On Saoirse Kimura, a
+      suggestion, it does nothing. (On Tobias Ferreira-Lund, a connection
+      without a conversation, it did nothing until New message; see below.)
     - `Enter` on Activity: from Messaging, Ines Okonkwo's post opens in the
       post view on card 2 with comment 0, Esc returns to the feed on it, and
       it lands exactly where search's jump to her post's comment lands. With
@@ -1687,7 +1886,76 @@ normal screen. The injected panic was then removed.
       Notifications. It is typed in search on all five tabs, the composer,
       the comment box, the Send picker from the feed and the post view, and
       the reply box, and never filters.
-- **`ui.rs`** (101), rendering into a `TestBackend`:
+  - New message, with `world` as the "nothing else changed" check:
+    - `n` on the Messaging list opens the picker with an empty filter, the
+      first row selected and `world` unchanged; it lists exactly the nine
+      connections in `members()` order (also for a blank filter), never
+      Jordan Vale. `Esc` closes it, discards the filter and changes nothing
+      (also with Maren Holt's thread open, which stays), and reopening
+      starts empty with the cursor at 0.
+    - Filtering: `  MAREN ` gives Maren Holt; `o` gives Maren Holt, Tobias
+      Ferreira-Lund, Ines Okonkwo, Ravi Tenorio and Hana Sorensen in that
+      order; headline words, invitations, suggestions, `jordan` and `zqzq`
+      give nothing.
+    - `↑` at the top and `↓` past the ninth stop at 0 and 8; typing and
+      `Backspace` select the first again, the cursor keys keep the
+      selection, and `Enter` on the third of `o`'s matches opens Ines
+      Okonkwo's conversation.
+    - `Enter` with `zqzq`, and with `Noor Haddad`, toasts "No matches",
+      keeps the picker and the filter and changes nothing.
+    - `q1jknmv/5axcsefrpJKl ` and Shift-`Z` are typed into the filter, with
+      no quit, profile, search, Send picker or change to `world`; `Tab`,
+      `BackTab` and Ctrl/Alt keys (letters, `Enter`, `Esc`, `Backspace`,
+      `←`, `↓`) change nothing; `Backspace` on an empty filter keeps it
+      open; Ctrl-C quits. The filter edits like every box: `helo`, `←`,
+      `l` gives `hello`, `日` at the start is one step and deleted whole,
+      and Ctrl/Alt `←`, `Home` and `Backspace` do nothing.
+    - Accepting Baptiste Moreau and ignoring Noor Haddad on My Network:
+      the picker lists the nine and then Baptiste Moreau (in `members()`
+      order), not Noor, and picking him opens his empty thread.
+    - Picking Ravi Tenorio over a stale reply draft opens his conversation
+      (`chat_sel` and `open_chat` 1, read, badge 1, draft cleared, `Reply`)
+      with no conversation added, and `world` and every message equal to
+      `Enter` on his row.
+    - Picking Tobias Ferreira-Lund with Maren Holt's thread open and Ravi
+      Tenorio under the cursor: `new_chat` is his, `Reply`, the draft
+      empty, `chat_sel` 1 and `open_chat` 0 unchanged, the four
+      conversations, the badge (1), the Send picker's recipients and
+      search unchanged. A blank reply does nothing. `Esc` after typing
+      `Hi` drops the thread and the draft, `world` and every message equal
+      the state before `n`, and he still offers `NewMessage`. With nothing
+      open before, nothing is open after; `set_tab` drops the thread too.
+    - The first message: picking Hana Sorensen with Ines Okonkwo's thread
+      open and sending `  Coffee  next week?  ` puts her conversation at
+      index 0 with her headline, read, holding exactly
+      `(from you, "Coffee  next week?", 0)`. The four seed conversations
+      follow, their messages and `unread` flags intact, the badge still 2;
+      `chat_sel` and `open_chat` are 0, `new_chat` is gone, the box is
+      empty and focused. A second reply appends (two messages, still five
+      conversations). After `Esc`, `jjj` and `Enter` open Ines Okonkwo,
+      now row 3, and `n` then Hana opens hers without adding one.
+    - Then it is ordinary: `coffee  next` finds exactly
+      `Conversation { chat: 0, message: Some(0) }` and the jump from Home
+      opens it; the Send picker lists her first and sending appends to
+      her; her profile offers `Message(0)` and `m` opens it.
+    - `m` on Tobias Ferreira-Lund's profile from Home, with Ines Okonkwo's
+      thread open and a stale draft: the profile closes, Messaging, `Reply`,
+      his empty thread, `chat_sel` and `open_chat` 2, the four
+      conversations; `world` equals picking him in the picker. `Esc` shows
+      Ines Okonkwo's thread again. On a freshly accepted Baptiste Moreau,
+      `m` opens his empty thread, and a sent message creates his
+      conversation at 0 with his headline.
+    - `m` changes nothing, toasts nothing and keeps the profile on a pending
+      and an ignored invitation, a suggestion (connect and pending) and
+      your own profile, none of which offers a message.
+    - `n` changes nothing (`world`, the profile, no picker or thread, no
+      toast) on Home, in the post view, on My Network, Jobs and
+      Notifications, and on profiles from Home, My Network and Messaging and
+      your own. `nn` is typed in the composer, the comment box, the reply
+      box, search (on Home and over Messaging), the Send picker, the New
+      message picker and an empty thread's reply box, opening and dropping
+      nothing.
+- **`ui.rs`** (108), rendering into a `TestBackend`:
   - The helpers `age`, `thousands`, `count`, `wrap`, `hard_wrap`,
     `truncate` and `first_visible`, plus `width_of`, `head` and `tail`
     (`around_cursor` and `wrap_with_cursor` under "Cursor rendering"). The
@@ -1695,7 +1963,7 @@ normal screen. The injected panic was then removed.
   - At 120×30, Home shows all three columns, in order. At 90×30 the sidebar
     is gone, and at 70×30 the profile card is too. The exact thresholds: the
     sidebar shows at 100 but not 99, and the card at 80 but not 79.
-  - Every size from 1×1 to 140×40 renders without panicking, for 37 states:
+  - Every size from 1×1 to 140×40 renders without panicking, for 45 states:
     Home, Home with two reposts around a published post (Maren Holt's
     repost selected), post view, the post view of a repost, comment box (empty and with text), post view after
     commenting, composer (empty and with text), My Network (invitation and
@@ -1707,8 +1975,11 @@ normal screen. The injected panic was then removed.
     Ferreira-Lund's from the post view, an invitation's, an accepted
     invitation's, a suggestion's (connect and pending), Ines Okonkwo's from
     Messaging, yours with two posts, and search over a profile, and Jobs
-    filtered to Remote, to Saved (one job) and to an empty Saved list. One
-    thread per state.
+    filtered to Remote, to Saved (one job) and to an empty Saved list, and
+    the New message picker (empty, with `o`, with no match, and over Maren
+    Holt's thread with the second row selected) and Tobias Ferreira-Lund's
+    empty thread (empty, with text, after sending, and over Maren Holt's
+    thread). One thread per state.
   - Card counts and `Like` → `Liked`. A published post renders first with
     `now`. The post view shows the full body and comments.
   - Reposts at 120×30: after `r` on Maren Holt's post the first card is
@@ -1786,10 +2057,13 @@ normal screen. The injected panic was then removed.
   - My Network, Jobs and Messaging contents, including `◷ Pending`,
     `✔ Applied`, unread markers and the reply box.
   - Every state's hint set is at most 80 columns, and is what the footer
-    shows at 80×24. `every_state` holds 27 different sets: the 11 base
+    shows at 80×24. `every_state` holds 28 different sets: the 12 base
     footers (the post view with someone else's comment selected, and each
-    text box empty, and Jobs fitted to 60×20, with `J/K scroll`), the post
-    view with your comment, 7 profile footers, the 5 text boxes holding
+    text box empty, the New message picker included, and Jobs fitted to
+    60×20, with `J/K scroll`), the post view with your comment, 6 profile
+    footers (Tobias Ferreira-Lund's from the post view now reads like Maren
+    Holt's, `enter open  m message  …`, and an accepted invitation's is
+    `m message  esc back  1-5 tabs  q quit`), the 6 text boxes holding
     text, which add `←/→ cursor`, and the Jobs footers with nothing fitted
     (no `J/K scroll`), for one shown job and for an empty list. The post view footer reads exactly
     `j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit`
@@ -1934,9 +2208,10 @@ normal screen. The injected panic was then removed.
     background on the selected post, Activity's border light blue and the
     top card's gray; the header still shows `1 Home`.
   - The action follows the person: `Ignore   Accept` and `No recent posts`
-    for Baptiste Moreau, then `1st` and no button after `a`; `2nd` and no
+    for Baptiste Moreau, then `1st` and ` Message ` after `a`; `2nd` and no
     button after `x` on Noor Haddad; `+ Connect`, `◷ Pending`, `+ Connect`
-    for Amara Lindgren with `c` and `cc`; nothing for Tobias Ferreira-Lund.
+    for Amara Lindgren with `c` and `cc`; ` Message ` for Tobias
+    Ferreira-Lund, a connection without a conversation.
   - Your profile: `Jordan Vale` with no degree, your headline,
     `312 connections` (313 after accepting), no About, Experience or
     button, and Activity newest first, the bar following `j`.
@@ -1968,6 +2243,8 @@ normal screen. The injected panic was then removed.
   - Profile footers, exhaustively: for an invitation, a suggestion (connect
     and pending), a connection with a conversation, one without, an
     accepted and an ignored invitation, and you, each with 0, 1 and 2 posts
+    (the connection without a conversation and the accepted invitation
+    hint `m message` like the connection with one)
     (`profile_with_posts` gives them seed posts), the footer is exactly
     `[j/k posts  ][enter open  ][action  ]esc back  1-5 tabs  q quit`, with
     `j/k posts` only at 2 and `enter open` from 1. None is wider than 71,
@@ -2071,6 +2348,52 @@ normal screen. The injected panic was then removed.
     - Under every filter at 60×20, `J` fitted before each key stops where
       ` ↓ more ` goes and ` ↑ more ` shows, with the last row inside the
       card not blank, and the first `K` brings ` ↓ more ` back.
+  - New message:
+    - The picker at 120×30: titled ` New message ` with a light blue
+      border, `To Type a name▏` (the placeholder dim), a rule, then the
+      nine connections as name and headline rows, exactly, the first with
+      the bar and background, and nothing below; the header still shows
+      `4 Messaging (2)`. With `lu` and `↓`: Tobias Ferreira-Lund, then
+      Lucia Brandt selected, nothing else, and the bold runs exactly `Lu`
+      and `Lu`. `zqzq` shows `No matches`.
+    - At 80×24 the first rows fit inside the box and Wendell Achterberg is
+      off screen; after eight `↓` he is the last two rows, selected,
+      Maren Holt has scrolled off, and the filter row stays.
+    - `Start ` and four times the wide text in the filter, at 120×30, 80×24
+      and 60×20: the row shows the end of the filter before the `▏`,
+      filling it to within a few columns, `Home` shows `To ▏Start a日`,
+      `Home` then `End` gives the same screen as before, and no row is
+      wider than the box.
+    - An empty thread at 120×30 and 80×24: titled with his name, his name
+      and headline, the rule, the dim `Start a conversation with Tobias
+      Ferreira-Lund` (one row at 120, two at 80), blank rows, then the
+      focused reply box (light blue border) showing `▏Write a message…`;
+      the list has no Tobias row, Maren Holt is still selected and unread,
+      and the badge shows. Typed text shows in the box (`Hello Tobias▏`);
+      at 60×20 the prompt wraps as `Start a conversation with` /
+      `Tobias Ferreira-Lund`. Over Maren Holt's thread, her messages are
+      hidden and come back with `Press enter to reply` after `Esc`; with
+      nothing open before, `Select a conversation` comes back.
+    - After sending `Hello Tobias`: his row is first and selected, `now`,
+      with `You: Hello Tobias`, Maren Holt's row under it; the thread shows
+      `Jordan Vale · now` and the message, no prompt, and an empty focused
+      box; the badge is still 2, and his profile's footer reads
+      `enter open  m message  esc back  1-5 tabs  q quit`.
+    - Footers at 80×24: Messaging
+      `j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit`
+      (68 columns), the picker `type filter  ↑/↓ move  enter open  esc cancel`
+      and the same plus `←/→ cursor` with text (also with no match), an
+      empty thread's reply box exactly as any reply box, and an accepted
+      invitation's profile `m message  esc back  1-5 tabs  q quit`; all
+      single width and at most 80. `n new` is not on a thread's reply box,
+      Home, My Network, Notifications or a profile.
+    - The picker (empty, with 3,000 characters of `日本語 name` at the end
+      and the start, and with the last row selected) and the empty thread
+      (empty, with that text at the end and the start, and over a
+      published post of wide text) at every size from 1×1 to 140×40: no
+      panic, the picker's box, or the reply box, has every row starting
+      and ending with its border at exactly its width, with the `▏` inside
+      once wherever there is room, and the thread card keeps its border.
 
 These were checked by breaking the code on purpose and restoring it:
 case-sensitive matching fails 8 tests (including the `BRIGHT` one), taking
@@ -2315,6 +2638,37 @@ After `J/K scroll` learned to follow the screen, in an 80×24 session
 `s save  e easy apply  f filter  1-5 tabs  q quit`, `s` (and Esc for the
 toast) `f filter  1-5 tabs  q quit`, and `f` then a resize to 80×20 brought
 `J/K scroll` back. The capture above was taken again then.
+
+For New message, each break was caught and then restored: inserting the
+new conversation at the end instead of the top fails 4
+(`the_first_message_creates_the_conversation_at_the_top`,
+`a_new_conversation_is_searched_sent_to_and_messaged_like_any_other`,
+`m_on_a_connection_without_a_conversation_opens_an_empty_thread` and
+`a_started_conversation_tops_the_list_and_shows_its_message`); leaving
+`new_chat` set on `Esc` fails 3, including
+`picking_someone_new_opens_an_empty_thread_that_esc_drops` and
+`an_empty_thread_shows_a_prompt_over_a_focused_reply_box`; listing every
+member, not just connections, fails 6, including
+`n_opens_the_new_message_picker_listing_your_connections` and
+`the_new_message_picker_lists_your_connections`; dropping
+`ProfileAction::NewMessage` fails 7, including
+`accepting_on_a_profile_makes_them_first_degree`,
+`the_action_follows_the_person` and `profile_footers_name_only_what_works`;
+not moving `chat_sel` to the new conversation fails
+`the_first_message_creates_the_conversation_at_the_top`; letting `set_tab`
+keep `new_chat` fails
+`picking_someone_new_opens_an_empty_thread_that_esc_drops`; and dropping
+`n new` from the Messaging footer fails `new_message_footers_fit_80_columns`
+and `profile_hints_and_labels`.
+
+After New message, the binary was run in a 120×30 private tmux session
+(`tmux -L wnew`): `4` and `n` gave the picker capture in "Messaging", `tob`
+and `Enter` the empty thread capture, and `Hey Tobias` and `Enter` put
+`Tobias Ferreira-Lund  now` / `You: Hey Tobias` first in the list with the
+message in the thread. In a second run, `4`, `n`, `cas`, `Enter` and `Esc`
+brought "Select a conversation" back, and after `q` `#{alternate_on}` was 0
+and `#{cursor_flag}` 1. (Sending `Esc` and `q` in one burst reads as
+Alt-`q`, which a text box ignores, so they were sent apart.)
 
 After the movable cursor, the binary was run in a 120×30 private tmux
 session (`tmux -L wcursor`): the comment, Send picker and search captures

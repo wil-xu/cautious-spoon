@@ -76,12 +76,14 @@ pub(crate) enum Mode {
     CommentBox { comment: usize },
     /// Home: the "Start a post" composer overlay. Swallows printable keys.
     Composer,
-    /// Messaging: the reply box under the open thread. Swallows printable keys.
+    /// Messaging: the reply box under the open thread, or under the empty
+    /// thread of `App::new_chat`. Swallows printable keys.
     Reply,
 }
 
-/// Editable text with a cursor: what all five text boxes (the composer, the
-/// comment box, the reply box, search and the Send picker) edit. `cursor` is
+/// Editable text with a cursor: what all six text boxes (the composer, the
+/// comment box, the reply box, search, the Send picker and the New message
+/// picker) edit. `cursor` is
 /// a byte index into `text`, always on a `char` boundary, so slicing at it
 /// never panics. A step is one `char`, so a double-width character such as
 /// `日` is one step and never split.
@@ -194,7 +196,8 @@ impl From<&str> for TextField {
     }
 }
 
-/// A one-line text box over a list: what search and the Send picker share.
+/// A one-line text box over a list: what search, the Send picker and the New
+/// message picker share.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FilterBox {
     pub query: TextField,
@@ -265,6 +268,12 @@ pub(crate) fn search_needle(query: &str) -> String {
 /// underneath, so closing it puts everything back. `query` is the filter, and
 /// `selected` indexes `App::send_recipients`.
 pub(crate) type SendPicker = FilterBox;
+
+/// The New message picker, open over the Messaging list it was opened from.
+/// Like the Send picker, it leaves `tab`, `mode` and every selection untouched
+/// underneath, so Esc puts everything back. `query` is the filter, and
+/// `selected` indexes `App::connections`.
+pub(crate) type NewMessagePicker = FilterBox;
 
 /// A post's first line: what the Send picker shows and what sending shares.
 pub(crate) fn first_line(body: &str) -> &str {
@@ -359,6 +368,9 @@ pub(crate) enum ProfileAction {
     Suggestion(usize),
     /// Your conversation with them, `conversations[i]`: Message.
     Message(usize),
+    /// A connection you have no conversation with yet: Message, which opens
+    /// an empty thread for them.
+    NewMessage,
 }
 
 /// A profile page, open over whatever tab and mode it was opened from. Like
@@ -415,7 +427,14 @@ pub(crate) struct App {
     pub chat_sel: usize,
     pub notif_sel: usize,
     /// The conversation shown on the right of Messaging, opened with Enter.
+    /// Kept while an empty thread (`new_chat`) covers it, so Esc there shows
+    /// it again.
     pub open_chat: Option<usize>,
+    /// The connection whose empty thread is open on Messaging: picked in the
+    /// New message picker, or `m` on their profile, with no conversation yet.
+    /// `Some` only in `Mode::Reply`. The first message sent creates the
+    /// conversation; Esc, or leaving the tab, drops it.
+    pub new_chat: Option<&'static str>,
     /// Composer text and cursor.
     pub draft: TextField,
     /// Reply box text and cursor.
@@ -426,6 +445,9 @@ pub(crate) struct App {
     pub search: Option<Search>,
     /// `Some` while the Send picker is open. Takes every key but Ctrl-C.
     pub send: Option<SendPicker>,
+    /// `Some` while the New message picker is open. Takes every key but
+    /// Ctrl-C.
+    pub new_message: Option<NewMessagePicker>,
     /// `Some` while a profile page is open over the current tab and mode.
     pub profile_page: Option<ProfilePage>,
     pub status: Option<&'static str>,
@@ -464,11 +486,13 @@ impl App {
             chat_sel: 0,
             notif_sel: 0,
             open_chat: None,
+            new_chat: None,
             draft: TextField::default(),
             reply: TextField::default(),
             comment_draft: TextField::default(),
             search: None,
             send: None,
+            new_message: None,
             profile_page: None,
             status: None,
             should_quit: false,
@@ -632,8 +656,14 @@ impl App {
         self.conversations.iter().position(|c| c.name == name)
     }
 
+    /// Whether `name` is your connection now. Never you.
+    fn is_connection(&self, name: &str) -> bool {
+        self.member(name).is_some_and(|m| m.connected)
+    }
+
     /// What `name`'s top card offers: their invitation, the suggestion to
-    /// connect, or your conversation. Nothing for you.
+    /// connect, your conversation, or, for a connection you've never
+    /// messaged, a new one. Nothing for you.
     pub(crate) fn profile_action(&self, name: &str) -> Option<ProfileAction> {
         if name == self.profile.name {
             return None;
@@ -641,7 +671,12 @@ impl App {
         match self.network_item_of(name) {
             Some(NetworkItem::Invitation(i)) => Some(ProfileAction::Invitation(i)),
             Some(NetworkItem::Suggestion(i)) => Some(ProfileAction::Suggestion(i)),
-            None => self.conversation_of(name).map(ProfileAction::Message),
+            None => match self.conversation_of(name) {
+                Some(chat) => Some(ProfileAction::Message(chat)),
+                None => self
+                    .is_connection(name)
+                    .then_some(ProfileAction::NewMessage),
+            },
         }
     }
 
@@ -710,11 +745,26 @@ impl App {
             .collect()
     }
 
+    /// The people the New message picker offers for `filter`, as indexes into
+    /// `members`: every connection now, in `members` order, whose name
+    /// matches the way the Send picker matches one. You are never a member,
+    /// so never listed. A filter that is empty once trimmed lists them all.
+    pub(crate) fn connections(&self, filter: &str) -> Vec<usize> {
+        let needle = search_needle(filter);
+        self.members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.connected && m.name.to_lowercase().contains(&needle))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     fn network_len(&self) -> usize {
         self.invitations.len() + self.suggestions.len()
     }
 
-    /// Switching tabs closes the post view and the profile page. Opening Notifications marks them all
+    /// Switching tabs closes the post view, the profile page and an empty
+    /// thread. Opening Notifications marks them all
     /// read, which clears the badge, but the ones that were unread stay marked
     /// as new until you leave the tab.
     fn set_tab(&mut self, tab: Tab) {
@@ -723,6 +773,7 @@ impl App {
         self.tab = tab;
         self.mode = Mode::Browse;
         self.profile_page = None;
+        self.new_chat = None;
         for n in &mut self.notifications {
             if entering {
                 n.is_new = n.unread;
@@ -777,6 +828,10 @@ impl App {
         }
         if self.send.is_some() {
             self.on_send_key(key);
+            return;
+        }
+        if self.new_message.is_some() {
+            self.on_new_message_key(key);
             return;
         }
         if self.profile_page.is_some() {
@@ -875,6 +930,23 @@ impl App {
         self.open_conversation();
     }
 
+    /// Messaging with a thread for `name` open and the reply box focused:
+    /// your conversation with them, opened as Enter on it opens it, or, for a
+    /// connection you have no conversation with, an empty thread
+    /// (`new_chat`) that the first message turns into one. Anyone else (an
+    /// invitation, a suggestion, you) gets nothing. What `Enter` in the New
+    /// message picker and `m` on a profile do.
+    fn message(&mut self, name: &'static str) {
+        if let Some(chat) = self.conversation_of(name) {
+            self.go_to_conversation(chat);
+        } else if self.is_connection(name) {
+            self.set_tab(Tab::Messaging);
+            self.reply.clear();
+            self.new_chat = Some(name);
+            self.mode = Mode::Reply;
+        }
+    }
+
     /// Opens `name`'s profile page over the current tab and mode, with its
     /// first Activity post selected.
     fn open_profile(&mut self, name: &'static str) {
@@ -914,11 +986,7 @@ impl App {
             KeyCode::Char('a' | 'x' | 'c') => {
                 self.act_on_network_item(code, self.network_item_of(page.name));
             }
-            KeyCode::Char('m') => {
-                if let Some(chat) = self.conversation_of(page.name) {
-                    self.go_to_conversation(chat);
-                }
-            }
+            KeyCode::Char('m') => self.message(page.name),
             _ => {}
         }
     }
@@ -1229,6 +1297,7 @@ impl App {
     fn on_messaging_key(&mut self, code: KeyCode) {
         match code {
             KeyCode::Enter => self.open_conversation(),
+            KeyCode::Char('n') => self.new_message = Some(NewMessagePicker::default()),
             KeyCode::Char('v') => {
                 if let Some(name) = self.conversations.get(self.chat_sel).map(|c| c.name) {
                     self.open_profile(name);
@@ -1238,39 +1307,96 @@ impl App {
         }
     }
 
+    /// The New message picker is a text box, like the Send picker: Ctrl- and
+    /// Alt-modified keys do nothing at all.
+    fn on_new_message_key(&mut self, key: KeyEvent) {
+        let people = match &self.new_message {
+            Some(picker) => self.connections(picker.query.text()),
+            None => return,
+        };
+        let Some(picker) = self.new_message.as_mut() else {
+            return;
+        };
+        match picker.on_key(key, people.len()) {
+            Some(BoxKey::Esc) => self.new_message = None,
+            Some(BoxKey::Enter) => match people.get(picker.selected) {
+                Some(&i) => {
+                    self.new_message = None;
+                    self.message(self.members[i].name);
+                }
+                None => self.status = Some("No matches"),
+            },
+            None => {}
+        }
+    }
+
     /// Opens the selected conversation on the right of Messaging: marks it
     /// read, clears the reply draft and focuses the reply box.
     fn open_conversation(&mut self) {
         if let Some(chat) = self.conversations.get_mut(self.chat_sel) {
             chat.unread = false;
             self.open_chat = Some(self.chat_sel);
+            self.new_chat = None;
             self.reply.clear();
             self.mode = Mode::Reply;
         }
     }
 
-    /// The reply box is a text box, like search (`TextField::on_key`).
+    /// The reply box is a text box, like search (`TextField::on_key`). Esc
+    /// drops an empty thread too, uncovering the thread that was open before.
     fn on_reply_key(&mut self, key: KeyEvent) {
         match self.reply.on_key(key) {
             Edit::Esc => {
                 self.reply.clear();
+                self.new_chat = None;
                 self.mode = Mode::Browse;
             }
             Edit::Enter => {
                 let body = self.reply.text().trim();
-                if let Some(chat) = self.open_chat.and_then(|i| self.conversations.get_mut(i))
-                    && !body.is_empty()
-                {
-                    chat.messages.push(Message {
-                        from_me: true,
-                        body: body.to_owned(),
-                        hours_ago: 0,
-                    });
-                    self.reply.clear();
+                if body.is_empty() {
+                    return;
                 }
+                let message = Message {
+                    from_me: true,
+                    body: body.to_owned(),
+                    hours_ago: 0,
+                };
+                if let Some(name) = self.new_chat {
+                    self.start_conversation(name, message);
+                } else if let Some(chat) =
+                    self.open_chat.and_then(|i| self.conversations.get_mut(i))
+                {
+                    chat.messages.push(message);
+                } else {
+                    return;
+                }
+                self.reply.clear();
             }
             Edit::Changed | Edit::Unchanged | Edit::Up | Edit::Down => {}
         }
+    }
+
+    /// Turns the empty thread for `name` into a conversation holding
+    /// `message`, read, at the top of the list, and makes it the selected
+    /// and open one. Every other conversation moves down a row. `chat_sel`
+    /// and `open_chat` are the only stored indexes into `conversations` (the
+    /// Send picker and search, whose selections index lists built from it,
+    /// can't be open while the reply box has focus), and both now point at
+    /// the new conversation.
+    fn start_conversation(&mut self, name: &'static str, message: Message) {
+        let headline = self.member(name).map_or("", |m| m.headline);
+        self.conversations.insert(
+            0,
+            Conversation {
+                name,
+                headline,
+                messages: vec![message],
+                unread: false,
+            },
+        );
+        self.new_chat = None;
+        self.chat_sel = 0;
+        self.open_chat = Some(0);
     }
 }
 
@@ -4251,11 +4377,14 @@ mod tests {
         assert_eq!(app.badge(Tab::Network), 2);
         assert_eq!(viewing(&app), Some("Baptiste Moreau"), "the profile stays");
         assert_eq!(app.degree("Baptiste Moreau"), Some(Degree::First));
-        assert_eq!(app.profile_action("Baptiste Moreau"), None);
+        assert_eq!(
+            app.profile_action("Baptiste Moreau"),
+            Some(ProfileAction::NewMessage)
+        );
 
         // No longer an invitation: a, x and c do nothing, without a toast.
         let after = world(&app);
-        for ch in ['a', 'x', 'c', 'm'] {
+        for ch in ['a', 'x', 'c'] {
             press(&mut app, KeyCode::Char(ch));
             assert_eq!(world(&app), after, "{ch}");
             assert!(app.status.is_none(), "{ch}");
@@ -4410,23 +4539,16 @@ mod tests {
         assert_eq!((app.chat_sel, app.open_chat), (3, Some(3)));
         assert_eq!(app.mode, Mode::Reply);
 
-        // Without a conversation: nothing, the profile stays.
-        for (mut app, name) in [
-            {
-                let mut app = App::new();
-                press(&mut app, KeyCode::Char('j'));
-                press(&mut app, KeyCode::Char('v'));
-                (app, "Tobias Ferreira-Lund")
-            },
-            (network_profile(5), "Saoirse Kimura"),
-        ] {
-            assert_eq!(viewing(&app), Some(name));
-            let before = world(&app);
-            press(&mut app, KeyCode::Char('m'));
-            assert_eq!(world(&app), before, "{name}");
-            assert_eq!(viewing(&app), Some(name));
-            assert!(app.status.is_none());
-        }
+        // Not a connection, so no conversation to open or start: nothing,
+        // the profile stays. (A connection without one gets an empty thread;
+        // see `m_on_a_connection_without_a_conversation_opens_an_empty_thread`.)
+        let (mut app, name) = (network_profile(5), "Saoirse Kimura");
+        assert_eq!(viewing(&app), Some(name));
+        let before = world(&app);
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(world(&app), before, "{name}");
+        assert_eq!(viewing(&app), Some(name));
+        assert!(app.status.is_none());
     }
 
     #[test]
@@ -5709,5 +5831,685 @@ mod tests {
         type_str(&mut app, "ff");
         assert_eq!((app.reply.text(), app.mode), ("ff", Mode::Reply));
         assert_eq!(app.job_filter, JobFilter::Remote, "reply box");
+    }
+
+    // --------------------------------------------------------- New message
+
+    /// Your nine connections in the seed, in `members()` order.
+    const CONNECTIONS: [&str; 9] = [
+        "Maren Holt",
+        "Tobias Ferreira-Lund",
+        "Ines Okonkwo",
+        "Casey Lindqvist",
+        "Ravi Tenorio",
+        "Hana Sorensen",
+        "Felix Abernathy",
+        "Lucia Brandt",
+        "Wendell Achterberg",
+    ];
+
+    /// The four seed conversations, in list order.
+    const SEED_CHATS: [&str; 4] = [
+        "Maren Holt",
+        "Ravi Tenorio",
+        "Ines Okonkwo",
+        "Felix Abernathy",
+    ];
+
+    fn to_filter(app: &App) -> Option<&str> {
+        app.new_message.as_ref().map(|p| p.query.text())
+    }
+
+    fn picked(app: &App) -> usize {
+        app.new_message
+            .as_ref()
+            .expect("the picker is open")
+            .selected
+    }
+
+    fn connection_names(app: &App, filter: &str) -> Vec<&'static str> {
+        app.connections(filter)
+            .into_iter()
+            .map(|i| app.members[i].name)
+            .collect()
+    }
+
+    fn chat_names(app: &App) -> Vec<&'static str> {
+        app.conversations.iter().map(|c| c.name).collect()
+    }
+
+    /// Messaging, with the list focused, after `keys`, then `n`.
+    fn new_message_after(keys: &[KeyCode]) -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('4'));
+        for &k in keys {
+            press(&mut app, k);
+        }
+        press(&mut app, KeyCode::Char('n'));
+        app
+    }
+
+    /// Picks `name` in the open picker by typing it and pressing Enter.
+    fn pick(app: &mut App, name: &str) {
+        type_str(app, name);
+        assert_eq!(connection_names(app, name), [name], "{name} is one match");
+        press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn n_opens_the_new_message_picker_listing_your_connections() {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('4'));
+        let before = world(&app);
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(to_filter(&app), Some(""));
+        assert_eq!(picked(&app), 0);
+        assert_eq!(connection_names(&app, ""), CONNECTIONS);
+        assert_eq!(connection_names(&app, "   "), CONNECTIONS);
+        assert!(!connection_names(&app, "").contains(&"Jordan Vale"));
+        assert!(app.status.is_none());
+        assert_eq!(world(&app), before, "opening changes nothing underneath");
+
+        // Esc closes it, discards the filter and changes nothing else.
+        type_str(&mut app, "ma");
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.new_message, None);
+        assert_eq!(world(&app), before);
+        assert_eq!(app.new_chat, None);
+        assert!(app.status.is_none());
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(to_filter(&app), Some(""), "reopened empty");
+        assert_eq!(app.new_message.as_ref().map(|p| p.query.cursor()), Some(0));
+
+        // Also with a thread open and the list focused: Esc keeps the thread.
+        let mut app = new_message_after(&[KeyCode::Enter, KeyCode::Esc, KeyCode::Char('j')]);
+        assert!(app.new_message.is_some());
+        let before = world(&app);
+        assert_eq!(before.0.3, Some(0), "Maren Holt's thread is open");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(world(&app), before);
+    }
+
+    #[test]
+    fn the_new_message_filter_matches_names_only() {
+        let app = new_message_after(&[]);
+        assert_eq!(connection_names(&app, "  MAREN "), ["Maren Holt"]);
+        assert_eq!(
+            connection_names(&app, "o"),
+            [
+                "Maren Holt",
+                "Tobias Ferreira-Lund",
+                "Ines Okonkwo",
+                "Ravi Tenorio",
+                "Hana Sorensen",
+            ]
+        );
+        // Headlines, invitations, suggestions and you aren't listed.
+        for filter in [
+            "Brightkettle",
+            "engineer",
+            "noor",
+            "amara",
+            "jordan",
+            "zqzq",
+        ] {
+            assert!(connection_names(&app, filter).is_empty(), "{filter}");
+        }
+    }
+
+    #[test]
+    fn new_message_selection_clamps_and_resets_when_the_filter_changes() {
+        let mut app = new_message_after(&[]);
+        press(&mut app, KeyCode::Up);
+        assert_eq!(picked(&app), 0, "stops at the top");
+        for _ in 0..20 {
+            press(&mut app, KeyCode::Down);
+        }
+        assert_eq!(picked(&app), 8, "stops at the bottom");
+        press(&mut app, KeyCode::Up);
+        assert_eq!(picked(&app), 7);
+        type_str(&mut app, "o");
+        assert_eq!(picked(&app), 0, "typing selects the first again");
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        for code in [KeyCode::Left, KeyCode::Right, KeyCode::Home, KeyCode::End] {
+            press(&mut app, code);
+            assert_eq!(picked(&app), 2, "{code:?} keeps the selection");
+        }
+        for _ in 0..20 {
+            press(&mut app, KeyCode::Down);
+        }
+        assert_eq!(picked(&app), 4, "the last of five matches");
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(picked(&app), 0, "deleting selects the first again");
+        // Enter opens the selected one: the third connection, Ines Okonkwo.
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.new_message, None);
+        assert_eq!((app.chat_sel, app.open_chat), (2, Some(2)));
+        assert_eq!(app.conversations[2].name, "Ines Okonkwo");
+    }
+
+    #[test]
+    fn enter_without_matching_connections_toasts_and_keeps_the_picker() {
+        let mut app = new_message_after(&[]);
+        let before = world(&app);
+        type_str(&mut app, "zqzq");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.status, Some("No matches"));
+        assert_eq!(to_filter(&app), Some("zqzq"));
+        assert_eq!(app.new_chat, None);
+        assert_eq!(world(&app), before);
+        // An invitation's name matches nobody either.
+        let mut app = new_message_after(&[]);
+        type_str(&mut app, "Noor Haddad");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.status, Some("No matches"));
+        assert_eq!(to_filter(&app), Some("Noor Haddad"));
+    }
+
+    #[test]
+    fn the_new_message_picker_types_keys_instead_of_acting_on_them() {
+        let mut app = new_message_after(&[KeyCode::Char('j')]);
+        let before = world(&app);
+        let typed = "q1jknmv/5axcsefrpJKl ";
+        type_str(&mut app, typed);
+        assert_eq!(to_filter(&app), Some(typed));
+        assert!(!app.should_quit && app.status.is_none());
+        assert_eq!(viewing(&app), None);
+        assert!(app.search.is_none() && app.send.is_none());
+        assert_eq!(world(&app), before, "no tab switch, move or anything else");
+        // Shift is fine.
+        app.on_key(KeyEvent::new(KeyCode::Char('Z'), KeyModifiers::SHIFT));
+        assert_eq!(to_filter(&app), Some(format!("{typed}Z").as_str()));
+
+        // Tab, BackTab and Ctrl/Alt keys do nothing.
+        let filter = app.new_message.clone();
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::BackTab);
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            for code in [
+                KeyCode::Char('a'),
+                KeyCode::Char('q'),
+                KeyCode::Enter,
+                KeyCode::Esc,
+                KeyCode::Backspace,
+                KeyCode::Left,
+                KeyCode::Down,
+            ] {
+                app.on_key(KeyEvent::new(code, modifiers));
+            }
+        }
+        assert_eq!(app.new_message, filter);
+        assert_eq!(world(&app), before);
+        assert!(app.status.is_none() && !app.should_quit);
+
+        // Backspace on an empty filter keeps it open.
+        let mut app = new_message_after(&[]);
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(to_filter(&app), Some(""));
+
+        // Ctrl-C quits.
+        app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn the_new_message_filter_edits_like_every_text_box() {
+        let mut app = new_message_after(&[]);
+        let field = |app: &App| {
+            let q = &app.new_message.as_ref().expect("open").query;
+            (q.text().to_owned(), q.cursor())
+        };
+        let is = |text: &str, cursor: usize| (text.to_owned(), cursor);
+        type_str(&mut app, "helo");
+        press(&mut app, KeyCode::Left);
+        type_str(&mut app, "l");
+        assert_eq!(field(&app), is("hello", 4));
+        press(&mut app, KeyCode::Home);
+        type_str(&mut app, "日");
+        assert_eq!(field(&app), is("日hello", 3));
+        press(&mut app, KeyCode::Left);
+        assert_eq!(field(&app), is("日hello", 0));
+        press(&mut app, KeyCode::Delete);
+        assert_eq!(field(&app), is("hello", 0), "the wide character, whole");
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(field(&app), is("hell", 4));
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            for code in [KeyCode::Left, KeyCode::Home, KeyCode::Backspace] {
+                app.on_key(KeyEvent::new(code, modifiers));
+            }
+        }
+        assert_eq!(field(&app), is("hell", 4));
+    }
+
+    #[test]
+    fn an_accepted_invitation_is_offered_by_the_picker() {
+        let mut app = App::new();
+        // Accept Baptiste Moreau, ignore Noor Haddad.
+        type_str(&mut app, "2jax");
+        assert_eq!(app.invitations.len(), 1);
+        press(&mut app, KeyCode::Char('4'));
+        press(&mut app, KeyCode::Char('n'));
+        let mut want = CONNECTIONS.to_vec();
+        want.push("Baptiste Moreau");
+        assert_eq!(connection_names(&app, ""), want, "in members() order");
+        assert!(connection_names(&app, "noor").is_empty(), "ignored");
+        pick(&mut app, "Baptiste Moreau");
+        assert_eq!(app.new_chat, Some("Baptiste Moreau"));
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+    }
+
+    #[test]
+    fn picking_someone_you_talk_to_opens_that_conversation() {
+        let mut app = new_message_after(&[]);
+        app.reply = TextField::from("a stale draft");
+        pick(&mut app, "Ravi Tenorio");
+        assert_eq!(app.new_message, None);
+        assert_eq!(app.new_chat, None);
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+        assert_eq!((app.chat_sel, app.open_chat), (1, Some(1)));
+        assert!(!app.conversations[1].unread, "marked read");
+        assert_eq!(app.badge(Tab::Messaging), 1);
+        assert_eq!(app.reply, TextField::default());
+        assert_eq!(chat_names(&app), SEED_CHATS, "no conversation added");
+
+        // Exactly as Enter on its row.
+        let mut by_hand = App::new();
+        by_hand.reply = TextField::from("a stale draft");
+        type_str(&mut by_hand, "4j");
+        press(&mut by_hand, KeyCode::Enter);
+        assert_eq!(world(&app), world(&by_hand));
+        assert_eq!(messages(&app), messages(&by_hand));
+    }
+
+    #[test]
+    fn picking_someone_new_opens_an_empty_thread_that_esc_drops() {
+        // Maren Holt's thread open, the list focused, Ravi Tenorio under the
+        // cursor.
+        let mut app = new_message_after(&[KeyCode::Enter, KeyCode::Esc, KeyCode::Char('j')]);
+        let before = world(&app);
+        let chats = messages(&app);
+        pick(&mut app, "Tobias Ferreira-Lund");
+        assert_eq!(app.new_message, None);
+        assert_eq!(app.new_chat, Some("Tobias Ferreira-Lund"));
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+        assert_eq!(app.reply, TextField::default());
+        // Nothing is added until a message is sent.
+        assert_eq!((app.chat_sel, app.open_chat), (1, Some(0)));
+        assert_eq!(chat_names(&app), SEED_CHATS);
+        assert_eq!(app.badge(Tab::Messaging), 1);
+        assert_eq!(recipient_names(&app, ""), SEED_CHATS);
+        assert!(
+            !app.search_hits("tobias")
+                .iter()
+                .any(|h| matches!(h, SearchHit::Conversation { .. }))
+        );
+
+        // A blank reply does nothing.
+        type_str(&mut app, "   ");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.new_chat, Some("Tobias Ferreira-Lund"));
+        assert_eq!(app.reply.text(), "   ");
+        assert_eq!(messages(&app), chats);
+
+        // Esc drops the draft and the thread: Maren Holt's shows again.
+        type_str(&mut app, "Hi");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.new_chat, None);
+        assert_eq!(app.reply, TextField::default());
+        assert_eq!(world(&app), before);
+        assert_eq!(messages(&app), chats, "no empty conversation is left");
+        assert_eq!(
+            app.profile_action("Tobias Ferreira-Lund"),
+            Some(ProfileAction::NewMessage)
+        );
+
+        // With no thread open before, none is open after.
+        let mut app = new_message_after(&[]);
+        let before = world(&app);
+        pick(&mut app, "Casey Lindqvist");
+        assert_eq!(app.open_chat, None);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(world(&app), before);
+        assert_eq!(app.new_chat, None);
+
+        // Leaving the tab another way drops it too: the picker and a profile
+        // can reach Messaging only through `set_tab`.
+        let mut app = new_message_after(&[]);
+        pick(&mut app, "Casey Lindqvist");
+        app.set_tab(Tab::Home);
+        assert_eq!(app.new_chat, None);
+    }
+
+    /// Every conversation's messages, as `messages` reads them.
+    type Messages = Vec<Vec<(bool, String, u32)>>;
+
+    /// Hana Sorensen's new conversation, started from the picker with
+    /// Ines Okonkwo's thread open.
+    fn started_with_hana() -> (App, Messages, Vec<bool>) {
+        let mut app = new_message_after(&[
+            KeyCode::Char('j'),
+            KeyCode::Char('j'),
+            KeyCode::Enter,
+            KeyCode::Esc,
+        ]);
+        let chats = messages(&app);
+        let unread = app.conversations.iter().map(|c| c.unread).collect();
+        pick(&mut app, "Hana Sorensen");
+        type_str(&mut app, "  Coffee  next week?  ");
+        press(&mut app, KeyCode::Enter);
+        (app, chats, unread)
+    }
+
+    #[test]
+    fn the_first_message_creates_the_conversation_at_the_top() {
+        let (mut app, chats, unread) = started_with_hana();
+        assert_eq!(app.conversations.len(), 5);
+        let hana = &app.conversations[0];
+        assert_eq!(hana.name, "Hana Sorensen");
+        assert_eq!(hana.headline, "Data Scientist at Brightkettle");
+        assert!(!hana.unread);
+        assert_eq!(
+            messages(&app)[0],
+            [(true, "Coffee  next week?".to_owned(), 0)]
+        );
+        // The others moved down a row, intact.
+        assert_eq!(chat_names(&app)[1..], SEED_CHATS);
+        assert_eq!(messages(&app)[1..], chats[..]);
+        let after: Vec<bool> = app.conversations[1..].iter().map(|c| c.unread).collect();
+        assert_eq!(after, unread);
+        assert_eq!(app.badge(Tab::Messaging), 2, "Maren and Ravi still unread");
+        // It is the selected, open thread, and the box keeps focus, empty.
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(0)));
+        assert_eq!(app.new_chat, None);
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+        assert_eq!(app.reply, TextField::default());
+
+        // A second reply appends to it.
+        type_str(&mut app, "Or Thursday");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.conversations.len(), 5);
+        assert_eq!(
+            messages(&app)[0],
+            [
+                (true, "Coffee  next week?".to_owned(), 0),
+                (true, "Or Thursday".to_owned(), 0)
+            ]
+        );
+        assert_eq!(messages(&app)[1..], chats[..]);
+
+        // Back on the list it is an ordinary row: Ines Okonkwo, open before,
+        // is now row 3, and Enter there opens her.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(
+            (app.mode, app.chat_sel, app.open_chat),
+            (Mode::Browse, 0, Some(0))
+        );
+        type_str(&mut app, "jjj");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.open_chat, Some(3));
+        assert_eq!(app.conversations[3].name, "Ines Okonkwo");
+        // And `n` then her name opens the new one, without adding another.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('n'));
+        pick(&mut app, "Hana Sorensen");
+        assert_eq!(
+            (app.chat_sel, app.open_chat, app.new_chat),
+            (0, Some(0), None)
+        );
+        assert_eq!(app.conversations.len(), 5);
+    }
+
+    #[test]
+    fn a_new_conversation_is_searched_sent_to_and_messaged_like_any_other() {
+        let (app, _, _) = started_with_hana();
+
+        // Search finds its message, and the jump opens it.
+        let mut found = app;
+        assert_eq!(
+            found.search_hits("coffee  next"),
+            [SearchHit::Conversation {
+                chat: 0,
+                message: Some(0)
+            }]
+        );
+        press(&mut found, KeyCode::Esc);
+        press(&mut found, KeyCode::Char('1'));
+        press(&mut found, KeyCode::Char('/'));
+        type_str(&mut found, "coffee  next");
+        press(&mut found, KeyCode::Enter);
+        assert_eq!((found.tab, found.mode), (Tab::Messaging, Mode::Reply));
+        assert_eq!((found.chat_sel, found.open_chat), (0, Some(0)));
+
+        // The Send picker offers it, first, and sending appends to it.
+        let mut app = started_with_hana().0;
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('1'));
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(recipient_names(&app, "")[0], "Hana Sorensen");
+        assert_eq!(recipient_names(&app, "hana"), ["Hana Sorensen"]);
+        type_str(&mut app, "hana");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.status, Some("Post sent"));
+        assert_eq!(app.conversations[0].messages.len(), 2);
+        assert!(
+            app.conversations[0].messages[1]
+                .body
+                .starts_with("Shared a post by Maren Holt")
+        );
+
+        // Her profile offers it, and `m` opens it.
+        select_card(&mut app, "Hana Sorensen", false);
+        press(&mut app, KeyCode::Char('v'));
+        assert_eq!(
+            app.profile_action("Hana Sorensen"),
+            Some(ProfileAction::Message(0))
+        );
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(viewing(&app), None);
+        assert_eq!(
+            (app.chat_sel, app.open_chat, app.new_chat),
+            (0, Some(0), None)
+        );
+        assert_eq!(app.mode, Mode::Reply);
+    }
+
+    #[test]
+    fn m_on_a_connection_without_a_conversation_opens_an_empty_thread() {
+        // From Home, with Ines Okonkwo's thread open on Messaging.
+        let mut app = App::new();
+        type_str(&mut app, "4jj");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        app.reply = TextField::from("a stale draft");
+        type_str(&mut app, "1jv");
+        assert_eq!(viewing(&app), Some("Tobias Ferreira-Lund"));
+        assert_eq!(
+            app.profile_action("Tobias Ferreira-Lund"),
+            Some(ProfileAction::NewMessage)
+        );
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(viewing(&app), None);
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+        assert_eq!(app.new_chat, Some("Tobias Ferreira-Lund"));
+        assert_eq!((app.chat_sel, app.open_chat), (2, Some(2)));
+        assert_eq!(chat_names(&app), SEED_CHATS);
+
+        // Exactly as picking him in the New message picker.
+        let mut by_hand = App::new();
+        type_str(&mut by_hand, "4jj");
+        press(&mut by_hand, KeyCode::Enter);
+        press(&mut by_hand, KeyCode::Esc);
+        by_hand.reply = TextField::from("a stale draft");
+        type_str(&mut by_hand, "1j4n");
+        pick(&mut by_hand, "Tobias Ferreira-Lund");
+        assert_eq!(world(&app), world(&by_hand));
+        assert_eq!(app.new_chat, by_hand.new_chat);
+
+        // Esc there goes back to the list with Ines Okonkwo's thread.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(
+            (app.tab, app.mode, app.open_chat),
+            (Tab::Messaging, Mode::Browse, Some(2))
+        );
+        assert_eq!(app.new_chat, None);
+
+        // An invitation accepted on the profile: Message, then a thread.
+        let mut app = network_profile(1);
+        press(&mut app, KeyCode::Char('a'));
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(viewing(&app), None);
+        assert_eq!(app.new_chat, Some("Baptiste Moreau"));
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+        type_str(&mut app, "Welcome aboard");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.conversations[0].name, "Baptiste Moreau");
+        assert_eq!(
+            app.conversations[0].headline,
+            "Frontend Engineer at Brightkettle"
+        );
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(0)));
+    }
+
+    #[test]
+    fn m_does_nothing_where_there_is_no_one_to_message() {
+        let cases = [
+            ("pending invitation", network_profile(0), "Noor Haddad"),
+            (
+                "ignored invitation",
+                {
+                    let mut app = network_profile(0);
+                    press(&mut app, KeyCode::Char('x'));
+                    app.status = None;
+                    app
+                },
+                "Noor Haddad",
+            ),
+            ("suggestion", network_profile(3), "Amara Lindgren"),
+            (
+                "pending suggestion",
+                {
+                    let mut app = network_profile(3);
+                    press(&mut app, KeyCode::Char('c'));
+                    app.status = None;
+                    app
+                },
+                "Amara Lindgren",
+            ),
+            (
+                "you",
+                {
+                    let mut app = App::new();
+                    press(&mut app, KeyCode::Char('p'));
+                    type_str(&mut app, "hello");
+                    press(&mut app, KeyCode::Enter);
+                    press(&mut app, KeyCode::Char('v'));
+                    app.status = None;
+                    app
+                },
+                "Jordan Vale",
+            ),
+        ];
+        for (what, mut app, name) in cases {
+            assert_eq!(viewing(&app), Some(name), "{what}");
+            assert!(
+                !matches!(
+                    app.profile_action(name),
+                    Some(ProfileAction::Message(_) | ProfileAction::NewMessage)
+                ),
+                "{what}"
+            );
+            let before = world(&app);
+            press(&mut app, KeyCode::Char('m'));
+            assert_eq!(world(&app), before, "{what}");
+            assert_eq!(viewing(&app), Some(name), "{what}");
+            assert_eq!(app.new_chat, None, "{what}");
+            assert!(app.status.is_none(), "{what}");
+        }
+    }
+
+    #[test]
+    fn n_does_nothing_off_the_messaging_list() {
+        let states: [(&str, &[KeyCode]); 9] = [
+            ("home", &[]),
+            ("post view", &[KeyCode::Enter]),
+            ("network", &[KeyCode::Char('2')]),
+            ("jobs", &[KeyCode::Char('3')]),
+            ("notifications", &[KeyCode::Char('5')]),
+            ("profile from home", &[KeyCode::Char('v')]),
+            (
+                "profile from network",
+                &[KeyCode::Char('2'), KeyCode::Char('v')],
+            ),
+            (
+                "profile from messaging",
+                &[KeyCode::Char('4'), KeyCode::Char('v')],
+            ),
+            (
+                "own profile",
+                &[
+                    KeyCode::Char('p'),
+                    KeyCode::Char('x'),
+                    KeyCode::Enter,
+                    KeyCode::Char('v'),
+                ],
+            ),
+        ];
+        for (what, keys) in states {
+            let mut app = App::new();
+            for &k in keys {
+                press(&mut app, k);
+            }
+            app.status = None;
+            let before = world(&app);
+            let open = viewing(&app);
+            press(&mut app, KeyCode::Char('n'));
+            assert_eq!(world(&app), before, "{what}");
+            assert_eq!(viewing(&app), open, "{what}");
+            assert!(
+                app.new_message.is_none() && app.new_chat.is_none(),
+                "{what}"
+            );
+            assert!(app.status.is_none(), "{what}");
+        }
+    }
+
+    #[test]
+    fn n_is_typed_in_every_text_box() {
+        let mut boxes = text_boxes();
+        boxes.push((
+            "new message picker",
+            new_message_after(&[]),
+            |app| &app.new_message.as_ref().expect("the picker is open").query,
+            true,
+        ));
+        let mut empty_thread = new_message_after(&[]);
+        pick(&mut empty_thread, "Lucia Brandt");
+        boxes.push(("empty thread", empty_thread, reply_of, false));
+        let mut search = App::new();
+        press(&mut search, KeyCode::Char('4'));
+        press(&mut search, KeyCode::Char('/'));
+        boxes.push(("search over messaging", search, query_of, true));
+        for (name, mut app, field, _) in boxes {
+            let before = world(&app);
+            let picker = app.new_message.clone().map(|_| ());
+            let thread = app.new_chat;
+            type_str(&mut app, "nn");
+            assert_eq!(field(&app).text(), "nn", "{name}");
+            assert_eq!(app.new_message.clone().map(|_| ()), picker, "{name}");
+            assert_eq!(app.new_chat, thread, "{name}");
+            assert!(app.status.is_none(), "{name}");
+            // Only the box's own text changed.
+            let after = world(&app);
+            assert_eq!(
+                (after.0, after.1, after.7),
+                (before.0, before.1, before.7),
+                "{name}"
+            );
+        }
     }
 }
