@@ -35,6 +35,7 @@ use crate::app::first_line;
 use crate::app::search_needle;
 use crate::data::Job;
 use crate::data::Post;
+use crate::data::Target;
 
 const BLUE: Color = Color::Rgb(10, 102, 194);
 const LIGHT_BLUE: Color = Color::Rgb(112, 181, 249);
@@ -592,13 +593,31 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
             ("1-5", "tabs"),
             ("q", "quit"),
         ],
-        (Tab::Notifications, Mode::Browse) => vec![
-            ("j/k", "move"),
-            ("tab", "next"),
-            ("1-5", "tabs"),
-            ("q", "quit"),
-        ],
+        (Tab::Notifications, Mode::Browse) => notifications_hints(app),
     }
+}
+
+/// The Notifications hints, from the list and the selected notification:
+/// `j/k move` only with two or more to move between, `enter view` or
+/// `enter message` by what the selected one is about (none when it is about
+/// nothing), and `x delete` only with one to delete. With none left it is
+/// just `tab next  1-5 tabs  q quit`.
+fn notifications_hints(app: &App) -> Vec<(&'static str, &'static str)> {
+    let count = app.notifications.len();
+    let mut hints = Vec::new();
+    if count >= 2 {
+        hints.push(("j/k", "move"));
+    }
+    match app.notification_target() {
+        Some(Target::Profile(_)) => hints.push(("enter", "view")),
+        Some(Target::Message { .. }) => hints.push(("enter", "message")),
+        None => {}
+    }
+    if count >= 1 {
+        hints.push(("x", "delete"));
+    }
+    hints.extend([("tab", "next"), ("1-5", "tabs"), ("q", "quit")]);
+    hints
 }
 
 /// The Jobs hints, from the filtered list and the screen. `f filter` took
@@ -2455,11 +2474,24 @@ fn render_reply_box(frame: &mut Frame, app: &App, reply: Rect) {
 
 // ------------------------------------------------------- Notifications
 
+const NO_NOTIFICATIONS: &str = "No notifications";
+
 fn render_notifications(frame: &mut Frame, app: &App, area: Rect) {
     let block = card(" Notifications ", false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let width = usize_of(inner.width.saturating_sub(1));
+    if app.notifications.is_empty() {
+        // Indented one column, where a row's selection bar would be.
+        frame.render_widget(
+            Line::styled(
+                format!(" {}", truncate(NO_NOTIFICATIONS, width)),
+                Style::new().fg(DIM),
+            ),
+            inner,
+        );
+        return;
+    }
     let items = app
         .notifications
         .iter()
@@ -2603,6 +2635,13 @@ mod tests {
             ),
             ("reply empty", at(&[KeyCode::Char('4'), KeyCode::Enter], "")),
             ("notifications", at(&[KeyCode::Char('5')], "")),
+            ("notifications message", notifications_after("jjjj")),
+            ("notifications no target", notifications_after("jjj")),
+            ("notifications deleted last", notifications_after("jjjjx")),
+            ("notifications one", notifications_after("xxxx")),
+            ("notifications none", notifications_after("xxxxx")),
+            ("notifications profile", notifications_after("jj\n")),
+            ("notifications congratulate", notifications_after("jjjj\n")),
             ("search", at(&[KeyCode::Char('/')], "bright")),
             ("search empty", at(&[KeyCode::Char('/')], "")),
             ("search no match", at(&[KeyCode::Char('/')], "zqzq")),
@@ -2712,6 +2751,25 @@ mod tests {
                 ),
             ),
         ]
+    }
+
+    /// Notifications, opened with `5`, after `keys` (`\n` for Enter), with
+    /// any toast cleared.
+    fn notifications_after(keys: &str) -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('5'));
+        for ch in keys.chars() {
+            press(
+                &mut app,
+                if ch == '\n' {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Char(ch)
+                },
+            );
+        }
+        app.status = None;
+        app
     }
 
     /// Messaging with the New message picker open.
@@ -3952,7 +4010,7 @@ mod tests {
                 seen.push(set);
             }
         }
-        assert_eq!(seen.len(), 28, "every hint set was checked");
+        assert_eq!(seen.len(), 32, "every hint set was checked");
     }
 
     fn header_row(app: &App, width: u16, height: u16) -> String {
@@ -4213,6 +4271,11 @@ mod tests {
             strings.extend(chat.messages.iter().map(|m| m.body.as_str()));
         }
         strings.extend(app.notifications.iter().map(|n| n.text));
+        for n in &app.notifications {
+            if let Some(Target::Message { name, draft }) = n.target {
+                strings.extend([name, draft]);
+            }
+        }
         for m in &app.members {
             strings.extend([m.name, m.headline, m.location, m.about]);
             for role in &m.experience {
@@ -6290,6 +6353,7 @@ mod tests {
             "1-5" => ('1'..='5').map(KeyCode::Char).collect(),
             "enter" => vec![KeyCode::Enter],
             "esc" => vec![KeyCode::Esc],
+            "tab" => vec![KeyCode::Tab],
             k => vec![KeyCode::Char(k.chars().next().expect("a key"))],
         }
     }
@@ -7696,6 +7760,175 @@ mod tests {
                                 if thread.width >= 2 && thread.height >= 2 {
                                     assert_bordered(buf, thread, &what);
                                 }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    // ------------------------------------------------------ Notifications
+
+    #[test]
+    fn notifications_footers_name_only_what_works() {
+        let cases = [
+            (
+                "",
+                "j/k move  enter view  x delete  tab next  1-5 tabs  q quit",
+            ),
+            (
+                "j",
+                "j/k move  enter view  x delete  tab next  1-5 tabs  q quit",
+            ),
+            (
+                "jj",
+                "j/k move  enter view  x delete  tab next  1-5 tabs  q quit",
+            ),
+            ("jjj", "j/k move  x delete  tab next  1-5 tabs  q quit"),
+            (
+                "jjjj",
+                "j/k move  enter message  x delete  tab next  1-5 tabs  q quit",
+            ),
+            // Down to Maren Holt's one: nothing to move to.
+            (
+                "jjjjxxxx",
+                "enter view  x delete  tab next  1-5 tabs  q quit",
+            ),
+            // Down to Casey's.
+            (
+                "xxxx",
+                "enter message  x delete  tab next  1-5 tabs  q quit",
+            ),
+            // Down to the searches one: nothing to move to or open.
+            ("jjjjxkkkxxx", "x delete  tab next  1-5 tabs  q quit"),
+            ("xxxxx", "tab next  1-5 tabs  q quit"),
+        ];
+        for (keys, want) in cases {
+            let app = notifications_after(keys);
+            assert_eq!(footer_at_80(&app), want, "{keys:?}");
+            assert!(hints_line(&hints(&app)).width() <= 80, "{keys:?}");
+        }
+        assert_eq!(
+            notifications_after("jjjjxkkkxxx").notifications[0].text,
+            "You appeared in 12 searches this week"
+        );
+        // The longest, `enter message` with `j/k move`, has room to spare.
+        assert_eq!(hints_line(&hints(&notifications_after("jjjj"))).width(), 63);
+    }
+
+    #[test]
+    fn every_key_the_notifications_footer_names_does_something() {
+        type Make = Box<dyn Fn() -> App>;
+        let states: Vec<(&str, Make, &[char])> = vec![
+            ("yours", Box::new(|| notifications_after("")), &[]),
+            ("Ines", Box::new(|| notifications_after("jj")), &[]),
+            ("searches", Box::new(|| notifications_after("jjj")), &['\n']),
+            ("Casey", Box::new(|| notifications_after("jjjj")), &[]),
+            ("one", Box::new(|| notifications_after("xxxx")), &['j', 'k']),
+            (
+                "only the searches",
+                Box::new(|| notifications_after("jjjjxkkkxxx")),
+                &['j', 'k', '\n'],
+            ),
+            (
+                "none",
+                Box::new(|| notifications_after("xxxxx")),
+                &['j', 'k', '\n', 'x'],
+            ),
+        ];
+        for (name, make, inert) in &states {
+            let app = make();
+            let hinted: Vec<&str> = hints(&app).iter().map(|h| h.0).collect();
+            for key in &hinted {
+                assert!(
+                    hint_keys(key)
+                        .into_iter()
+                        .any(|code| acts(make.as_ref(), code)),
+                    "{name}: {key:?} is in the footer but does nothing"
+                );
+            }
+            for &ch in *inert {
+                let (code, hint) = match ch {
+                    '\n' => (KeyCode::Enter, "enter".to_owned()),
+                    'j' | 'k' => (KeyCode::Char(ch), "j/k".to_owned()),
+                    _ => (KeyCode::Char(ch), ch.to_string()),
+                };
+                assert!(!hinted.contains(&hint.as_str()), "{name}: {hint:?}");
+                assert!(!acts(make.as_ref(), code), "{name}: {ch:?} acts");
+            }
+        }
+    }
+
+    #[test]
+    fn notifications_show_what_is_left_after_a_delete() {
+        // The second one deleted: the Ines one slides under the cursor.
+        let app = notifications_after("jx");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let s = screen(&app, width, height);
+            let rows = body_rows(&app, width, height);
+            assert!(rows[0].starts_with("╭ Notifications ─"), "{width}:\n{s}");
+            assert!(!s.contains("terminal layouts"), "deleted at {width}:\n{s}");
+            assert_eq!(s.matches('●').count(), 2, "markers kept at {width}:\n{s}");
+            assert!(s.contains("● Maren Holt and 41 others"), "{width}:\n{s}");
+            assert!(
+                s.contains("▌● Ines Okonkwo viewed your profile"),
+                "{width}:\n{s}"
+            );
+            assert!(s.contains("You appeared in 12 searches"), "{width}:\n{s}");
+            assert!(s.contains("Congratulate Casey"), "{width}:\n{s}");
+            assert!(!s.contains("Notifications ("), "no badge at {width}:\n{s}");
+        }
+        // The toast shows until the next key.
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(footer_at_80(&app), "Notification deleted");
+    }
+
+    #[test]
+    fn no_notifications_says_so_under_the_title() {
+        let app = notifications_after("xxxxx");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let s = screen(&app, width, height);
+            let rows = body_rows(&app, width, height);
+            assert!(rows[0].starts_with("╭ Notifications ─"), "{width}:\n{s}");
+            // Where a row's text starts, after its selection bar's column.
+            assert!(rows[1].starts_with("│  No notifications"), "{width}:\n{s}");
+            assert!(!s.contains('▌'), "nothing selected at {width}:\n{s}");
+            assert!(!s.contains('●'), "{width}:\n{s}");
+            assert!(!s.contains(" ago"), "{width}:\n{s}");
+        }
+        let buf = buffer(&app, 80, 24);
+        let row = Rect::new(3, 4, 16, 1);
+        assert_eq!(
+            text_between(&buf, 4, row.left(), row.right()),
+            "No notifications"
+        );
+        assert!(
+            (row.left()..row.right()).all(|x| buf[(x, 4)].fg == DIM),
+            "dim"
+        );
+        assert_single_width("notifications", NO_NOTIFICATIONS);
+    }
+
+    #[test]
+    fn notifications_stay_inside_their_card_at_every_size() {
+        let states = [
+            ("seed", notifications_after("")),
+            ("deleted", notifications_after("jx")),
+            ("one", notifications_after("xxxx")),
+            ("none", notifications_after("xxxxx")),
+        ];
+        std::thread::scope(|scope| {
+            for (name, app) in &states {
+                scope.spawn(move || {
+                    for width in 1..=90 {
+                        for height in 1..=30 {
+                            let buf = buffer(app, width, height);
+                            let body = screen_areas(Rect::new(0, 0, width, height))[1];
+                            if body.width >= 2 && body.height >= 2 {
+                                assert_bordered(&buf, body, &format!("{name} at {width}x{height}"));
                             }
                         }
                     }

@@ -15,6 +15,7 @@ use crate::data::Post;
 use crate::data::PostId;
 use crate::data::Profile;
 use crate::data::Suggestion;
+use crate::data::Target;
 use crate::data::Workplace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,7 +187,7 @@ impl TextField {
     }
 }
 
-/// The text, with the cursor at its end.
+/// The text, with the cursor at its end: a prefilled draft, and tests.
 impl From<&str> for TextField {
     fn from(text: &str) -> Self {
         TextField {
@@ -759,6 +760,12 @@ impl App {
             .collect()
     }
 
+    /// The selected notification's target: what `Enter` on Notifications
+    /// opens. `None` on one about nothing, or with no notifications.
+    pub(crate) fn notification_target(&self) -> Option<Target> {
+        self.notifications.get(self.notif_sel)?.target
+    }
+
     fn network_len(&self) -> usize {
         self.invitations.len() + self.suggestions.len()
     }
@@ -861,7 +868,7 @@ impl App {
                 Tab::Network => self.on_network_key(code),
                 Tab::Jobs => self.on_jobs_key(code),
                 Tab::Messaging => self.on_messaging_key(code),
-                Tab::Notifications => {}
+                Tab::Notifications => self.on_notifications_key(code),
             },
         }
     }
@@ -935,7 +942,8 @@ impl App {
     /// connection you have no conversation with, an empty thread
     /// (`new_chat`) that the first message turns into one. Anyone else (an
     /// invitation, a suggestion, you) gets nothing. What `Enter` in the New
-    /// message picker and `m` on a profile do.
+    /// message picker, `m` on a profile and `Enter` on a notification that
+    /// is a message (which then prefills the reply box) do.
     fn message(&mut self, name: &'static str) {
         if let Some(chat) = self.conversation_of(name) {
             self.go_to_conversation(chat);
@@ -1292,6 +1300,38 @@ impl App {
             self.job_sel = next;
         }
         self.reset_job_scroll_if_moved(Some(i));
+    }
+
+    /// `Enter` opens what the selected notification is about, and `x`
+    /// deletes it. Neither touches `is_new`: a profile opens over the tab, so
+    /// the visit goes on until something leaves the tab, and a message
+    /// leaves it through `set_tab` like any other route. With no
+    /// notifications both do nothing.
+    fn on_notifications_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Enter => match self.notification_target() {
+                Some(Target::Profile(name)) => self.open_profile(name),
+                Some(Target::Message { name, draft }) => {
+                    self.message(name);
+                    // `message` opened a thread with an empty reply box; the
+                    // draft goes in as if typed, cursor at its end.
+                    if self.mode == Mode::Reply {
+                        self.reply = TextField::from(draft);
+                    }
+                }
+                None => {}
+            },
+            KeyCode::Char('x') if self.notif_sel < self.notifications.len() => {
+                self.notifications.remove(self.notif_sel);
+                // The next one slides under the cursor, or the cursor moves
+                // up when the last one goes, as on My Network.
+                self.notif_sel = self
+                    .notif_sel
+                    .min(self.notifications.len().saturating_sub(1));
+                self.status = Some("Notification deleted");
+            }
+            _ => {}
+        }
     }
 
     fn on_messaging_key(&mut self, code: KeyCode) {
@@ -6511,5 +6551,441 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    // ------------------------------------------------------ Notifications
+
+    const CASEY: &str = "Casey Lindqvist";
+    const CONGRATULATIONS: &str = "Congratulations on 5 years, Casey!";
+
+    /// Notifications, opened with `5`, with notification `row` selected.
+    fn notifications_at(row: usize) -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('5'));
+        for _ in 0..row {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        assert_eq!(app.notif_sel, row);
+        app
+    }
+
+    fn markers(app: &App) -> Vec<bool> {
+        app.notifications.iter().map(|n| n.is_new).collect()
+    }
+
+    fn texts(app: &App) -> Vec<&'static str> {
+        app.notifications.iter().map(|n| n.text).collect()
+    }
+
+    /// The markers a visit from the seed shows: the three unread ones.
+    const SEED_MARKERS: [bool; 5] = [true, true, true, false, false];
+
+    #[test]
+    fn every_notification_has_its_target_in_the_seed() {
+        let app = App::new();
+        let seed: Vec<_> = app
+            .notifications
+            .iter()
+            .map(|n| (n.text, n.hours_ago, n.unread, n.is_new, n.target))
+            .collect();
+        let you = Some(Target::Profile("Jordan Vale"));
+        assert_eq!(
+            seed,
+            [
+                (
+                    "Maren Holt and 41 others reacted to your post",
+                    1,
+                    true,
+                    false,
+                    you
+                ),
+                (
+                    "Your post on terminal layouts passed 1,000 impressions",
+                    3,
+                    true,
+                    false,
+                    you
+                ),
+                (
+                    "Ines Okonkwo viewed your profile",
+                    5,
+                    true,
+                    false,
+                    Some(Target::Profile("Ines Okonkwo"))
+                ),
+                (
+                    "You appeared in 12 searches this week",
+                    26,
+                    false,
+                    false,
+                    None
+                ),
+                (
+                    "Congratulate Casey Lindqvist on 5 years at Pinecrest Studio",
+                    48,
+                    false,
+                    false,
+                    Some(Target::Message {
+                        name: CASEY,
+                        draft: CONGRATULATIONS
+                    })
+                ),
+            ]
+        );
+        assert_eq!(app.profile.name, "Jordan Vale", "your own profile");
+        assert!(app.is_connection(CASEY), "Casey can be messaged");
+        assert_eq!(app.conversation_of(CASEY), None, "but has no conversation");
+    }
+
+    #[test]
+    fn enter_on_a_profile_notification_opens_that_profile() {
+        for (row, name) in [(0, "Jordan Vale"), (1, "Jordan Vale"), (2, "Ines Okonkwo")] {
+            let mut app = notifications_at(row);
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(
+                app.profile_page,
+                Some(ProfilePage { name, post: 0 }),
+                "row {row}"
+            );
+            assert_eq!(app.tab, Tab::Notifications, "row {row}: still the tab");
+            assert_eq!(app.mode, Mode::Browse);
+            assert_eq!(app.status, None, "row {row}: no toast");
+            assert_eq!(markers(&app), SEED_MARKERS, "row {row}: the visit goes on");
+        }
+        // Ines's profile works as `v` opens it: `j`/`k` stay on her one post.
+        let mut app = notifications_at(2);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.activity("Ines Okonkwo").len(), 1);
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.profile_page.map(|p| p.post), Some(0));
+    }
+
+    #[test]
+    fn enter_on_a_notification_about_nothing_does_nothing() {
+        let mut app = notifications_at(3);
+        assert_eq!(app.notification_target(), None);
+        let before = snapshot(&app);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(snapshot(&app), before);
+        assert_eq!(app.status, None, "not even a toast");
+        assert_eq!(app.profile_page, None);
+        assert_eq!(app.new_chat, None);
+        assert!(app.reply.is_empty());
+        assert_eq!(texts(&App::new()), texts(&app), "nothing deleted");
+    }
+
+    #[test]
+    fn esc_from_a_profile_over_notifications_keeps_the_visit_and_selection() {
+        let mut app = notifications_at(2);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(markers(&app), SEED_MARKERS, "kept while it is open");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.profile_page, None);
+        assert_eq!(app.tab, Tab::Notifications);
+        assert_eq!(app.notif_sel, 2, "the same selection");
+        assert_eq!(markers(&app), SEED_MARKERS, "and the same markers");
+        assert_eq!(app.badge(Tab::Notifications), 0);
+
+        // Your own profile too.
+        let mut app = notifications_at(1);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.notif_sel, 1);
+        assert_eq!(markers(&app), SEED_MARKERS);
+    }
+
+    #[test]
+    fn five_on_a_profile_over_notifications_closes_it_and_the_visit_goes_on() {
+        let mut app = notifications_at(2);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('5'));
+        assert_eq!(app.profile_page, None);
+        assert_eq!(app.tab, Tab::Notifications);
+        assert_eq!(app.notif_sel, 2);
+        assert_eq!(markers(&app), SEED_MARKERS);
+    }
+
+    #[test]
+    fn leaving_from_a_profile_over_notifications_ends_the_visit() {
+        type Leave = fn(&mut App);
+        let routes: [(&str, Leave); 6] = [
+            ("2", |app| press(app, KeyCode::Char('2'))),
+            ("Tab", |app| press(app, KeyCode::Tab)),
+            ("Shift-Tab", |app| press(app, KeyCode::BackTab)),
+            ("m", |app| press(app, KeyCode::Char('m'))),
+            ("Enter on Activity", |app| press(app, KeyCode::Enter)),
+            ("search jump", |app| {
+                press(app, KeyCode::Char('/'));
+                type_str(app, "typo");
+                press(app, KeyCode::Enter);
+            }),
+        ];
+        for (route, leave) in routes {
+            let mut app = notifications_at(2);
+            press(&mut app, KeyCode::Enter);
+            leave(&mut app);
+            assert_ne!(app.tab, Tab::Notifications, "{route}");
+            assert_eq!(app.profile_page, None, "{route}");
+            assert!(markers(&app).iter().all(|&n| !n), "{route}: visit ended");
+            press(&mut app, KeyCode::Esc);
+            press(&mut app, KeyCode::Char('5'));
+            assert!(markers(&app).iter().all(|&n| !n), "{route}: none next time");
+        }
+
+        // `m` on Ines's profile opens her conversation, as it always has.
+        let mut app = notifications_at(2);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('m'));
+        let ines = app.conversation_of("Ines Okonkwo");
+        assert_eq!(app.tab, Tab::Messaging);
+        assert_eq!(app.open_chat, ines);
+        assert_eq!(app.mode, Mode::Reply);
+        assert!(app.reply.is_empty(), "no prefill from a profile");
+    }
+
+    #[test]
+    fn congratulating_casey_opens_his_empty_thread_with_the_draft() {
+        let mut app = notifications_at(4);
+        let conversations = app.conversations.len();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.tab, Tab::Messaging);
+        assert_eq!(app.mode, Mode::Reply, "the reply box is focused");
+        assert_eq!(app.new_chat, Some(CASEY), "his empty thread");
+        assert_eq!(app.reply.text(), CONGRATULATIONS);
+        assert_eq!(
+            app.reply.cursor(),
+            CONGRATULATIONS.len(),
+            "cursor at the end"
+        );
+        assert_eq!(app.profile_page, None);
+        assert_eq!(app.status, None);
+        assert_eq!(app.conversations.len(), conversations, "nothing added yet");
+        assert_eq!((app.chat_sel, app.open_chat), (0, None));
+        assert!(markers(&app).iter().all(|&n| !n), "the visit ended");
+        assert_eq!(texts(&app), texts(&App::new()), "the notification stays");
+
+        // An ordinary draft: it edits like any reply.
+        press(&mut app, KeyCode::Backspace);
+        type_str(&mut app, " Well deserved x");
+        press(&mut app, KeyCode::Home);
+        type_str(&mut app, "Hi! ");
+        assert_eq!(
+            app.reply.text(),
+            "Hi! Congratulations on 5 years, Casey Well deserved x"
+        );
+    }
+
+    #[test]
+    fn sending_the_congratulations_creates_the_conversation_and_enter_opens_it() {
+        let mut app = notifications_at(4);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        let chat = &app.conversations[0];
+        assert_eq!(chat.name, CASEY, "at the top of the list");
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(chat.messages[0].body, CONGRATULATIONS);
+        assert!(chat.messages[0].from_me);
+        assert_eq!(app.conversations.len(), 5);
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(0)));
+        assert_eq!(app.new_chat, None);
+        assert!(app.reply.is_empty());
+
+        // Back on Notifications, the same notification opens that
+        // conversation, marked read, with the draft prefilled again.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('j'));
+        app.conversations[0].unread = true;
+        press(&mut app, KeyCode::Char('5'));
+        assert_eq!(app.notif_sel, 4, "the selection was kept");
+        assert_eq!(app.notifications.len(), 5);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.tab, Tab::Messaging);
+        assert_eq!(app.new_chat, None, "no empty thread this time");
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(0)));
+        assert!(!app.conversations[0].unread, "marked read");
+        assert_eq!(app.mode, Mode::Reply);
+        assert_eq!(app.reply.text(), CONGRATULATIONS);
+        assert_eq!(app.reply.cursor(), CONGRATULATIONS.len());
+        assert_eq!(app.conversations.len(), 5, "nothing added");
+
+        // Sending again appends to it.
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.conversations[0].messages.len(), 2);
+        assert_eq!(app.conversations.len(), 5);
+    }
+
+    #[test]
+    fn esc_discards_the_congratulations_and_the_empty_thread() {
+        let mut app = notifications_at(4);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.tab, Tab::Messaging);
+        assert_eq!(app.mode, Mode::Browse);
+        assert_eq!(app.new_chat, None);
+        assert!(app.reply.is_empty());
+        assert_eq!(app.open_chat, None, "\"Select a conversation\" again");
+        assert_eq!(app.conversation_of(CASEY), None, "no conversation added");
+        assert_eq!(app.conversations.len(), 4);
+    }
+
+    #[test]
+    fn the_congratulations_replace_a_draft_in_the_reply_box() {
+        for with_conversation in [false, true] {
+            let mut app = notifications_at(4);
+            if with_conversation {
+                press(&mut app, KeyCode::Enter);
+                press(&mut app, KeyCode::Enter);
+                press(&mut app, KeyCode::Esc);
+                press(&mut app, KeyCode::Char('5'));
+            }
+            app.reply = TextField::from("half a reply");
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(app.reply.text(), CONGRATULATIONS, "{with_conversation}");
+            assert_eq!(app.reply.cursor(), CONGRATULATIONS.len());
+        }
+    }
+
+    #[test]
+    fn x_and_enter_are_typed_in_the_prefilled_reply_box() {
+        let mut app = notifications_at(4);
+        press(&mut app, KeyCode::Enter);
+        type_str(&mut app, " x5");
+        assert_eq!(app.reply.text(), format!("{CONGRATULATIONS} x5"));
+        assert_eq!(app.tab, Tab::Messaging, "5 is typed, not a tab switch");
+        assert_eq!(texts(&app).len(), 5, "x deleted no notification");
+    }
+
+    #[test]
+    fn x_deletes_the_selected_notification_and_keeps_the_index() {
+        let seed = texts(&App::new());
+        let mut app = notifications_at(1);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.status, Some("Notification deleted"));
+        assert_eq!(
+            texts(&app),
+            [seed[0], seed[2], seed[3], seed[4]],
+            "the second one is gone"
+        );
+        assert_eq!(app.notif_sel, 1, "the next one is under the cursor");
+        assert_eq!(markers(&app), [true, true, false, false], "markers kept");
+        assert_eq!(app.badge(Tab::Notifications), 0, "the badge doesn't change");
+        assert_eq!(app.tab, Tab::Notifications);
+
+        // From the end, the selection moves to the new last one.
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.notif_sel, 3);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(texts(&app), [seed[0], seed[2], seed[3]]);
+        assert_eq!(app.notif_sel, 2);
+        assert_eq!(markers(&app), [true, true, false]);
+
+        // Still gone after leaving and coming back, with no markers left.
+        press(&mut app, KeyCode::Char('1'));
+        press(&mut app, KeyCode::Char('5'));
+        assert_eq!(texts(&app), [seed[0], seed[2], seed[3]]);
+        assert_eq!(markers(&app), [false, false, false]);
+        assert_eq!(app.notif_sel, 2);
+    }
+
+    #[test]
+    fn deleting_every_notification_leaves_keys_that_do_nothing() {
+        let mut app = notifications_at(2);
+        for left in (0..5).rev() {
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(app.status, Some("Notification deleted"));
+            assert_eq!(app.notifications.len(), left);
+            assert_eq!(app.notif_sel, 2.min(left.saturating_sub(1)));
+        }
+        assert_eq!(app.notification_target(), None);
+        let before = snapshot(&app);
+        for code in [
+            KeyCode::Char('x'),
+            KeyCode::Enter,
+            KeyCode::Char('j'),
+            KeyCode::Char('k'),
+        ] {
+            press(&mut app, code);
+            assert_eq!(app.status, None, "{code:?}: not even a toast");
+            assert_eq!(snapshot(&app), before, "{code:?}");
+            assert_eq!(app.profile_page, None, "{code:?}");
+        }
+        press(&mut app, KeyCode::Char('4'));
+        press(&mut app, KeyCode::Char('5'));
+        assert!(app.notifications.is_empty(), "still none");
+        assert_eq!(app.badge(Tab::Notifications), 0);
+    }
+
+    #[test]
+    fn other_keys_do_nothing_on_notifications() {
+        for ch in ['v', 'n', 'f', 's', 'e', 'l', 'r', 'p', 'a', 'c'] {
+            let mut app = notifications_at(4);
+            let before = snapshot(&app);
+            press(&mut app, KeyCode::Char(ch));
+            assert_eq!(snapshot(&app), before, "{ch:?}");
+            assert_eq!(app.status, None, "{ch:?}");
+            assert_eq!(app.profile_page, None, "{ch:?}");
+            assert!(
+                app.search.is_none() && app.send.is_none() && app.new_message.is_none(),
+                "{ch:?}"
+            );
+            assert_eq!(app.notifications.len(), 5, "{ch:?}");
+            assert!(app.reply.is_empty() && app.draft.is_empty(), "{ch:?}");
+        }
+    }
+
+    #[test]
+    fn x_and_enter_still_belong_to_search_over_notifications() {
+        let mut app = notifications_at(2);
+        press(&mut app, KeyCode::Char('/'));
+        type_str(&mut app, "x");
+        assert_eq!(query(&app), Some("x"), "x is typed");
+        assert_eq!(app.notifications.len(), 5);
+        // A notification's own words find nothing: they aren't searched.
+        press(&mut app, KeyCode::Backspace);
+        type_str(&mut app, "viewed your profile");
+        assert!(app.search_hits("viewed your profile").is_empty());
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.status, Some("No results"), "Enter is search's");
+        assert_eq!(app.profile_page, None);
+    }
+
+    #[test]
+    fn x_elsewhere_does_what_it_did() {
+        // My Network: ignore the selected invitation.
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('2'));
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.status, Some("Invitation ignored"));
+        assert_eq!(app.invitations.len(), 2);
+        assert_eq!(app.notifications.len(), 5);
+
+        // The post view: delete your own comment.
+        let mut app = maren_post_view();
+        press(&mut app, KeyCode::Char('c'));
+        type_str(&mut app, "Mine");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.status, Some("Comment deleted"));
+        assert_eq!(app.posts[0].comments.len(), 3);
+        assert_eq!(app.notifications.len(), 5);
+
+        // A profile: ignore their invitation.
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('2'));
+        press(&mut app, KeyCode::Char('v'));
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.status, Some("Invitation ignored"));
+        assert_eq!(app.invitations.len(), 2);
+        assert!(app.profile_page.is_some(), "the profile stays open");
+        assert_eq!(app.notifications.len(), 5);
+
+        // The feed: nothing.
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.status, None);
+        assert_eq!(app.notifications.len(), 5);
     }
 }

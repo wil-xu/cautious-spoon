@@ -19,8 +19,10 @@ disagree, fix whichever one is wrong. Don't let them drift apart.
   sending connection requests, saving jobs and applying, narrowing the jobs
   to Remote, Hybrid, On-site or saved ones with a row of filter pills,
   reading and replying to messages, starting a conversation with any of
-  your connections (`n` on Messaging, or `m` on their profile), and
-  clearing notifications. `/` searches people, jobs, posts,
+  your connections (`n` on Messaging, or `m` on their profile),
+  clearing notifications, opening what a notification is about (a
+  profile, or a message to someone with the congratulations already
+  written) and deleting the ones you don't want. `/` searches people, jobs, posts,
   comments and messages and jumps to the result. `v` opens the profile of
   the person under the selection: who they are, what they've done and what
   they've posted, in one place. Every text box (the composer, the comment
@@ -150,10 +152,11 @@ The screen is a header (3 rows), a body, and a footer (1 row).
 - **Footer:** key hints for the current tab and mode. A toast replaces them
   (white on blue) until the next key press. Every hint set fits on one line at
   80 columns. **A hint names only a key that does something right now.**
-  Most sets are fixed: Home, My Network, Messaging list and
-  Notifications. Jobs' (`jobs_hints`, below), the post view's
-  (`post_view_hints`), a profile's (`profile_hints`, below) and the six
-  text boxes' (`text_box_hints`) are built from the current state. Jobs,
+  Most sets are fixed: Home, My Network and the Messaging list. Jobs'
+  (`jobs_hints`, below), Notifications' (`notifications_hints`, below),
+  the post view's (`post_view_hints`), a profile's (`profile_hints`,
+  below) and the six text boxes' (`text_box_hints`) are built from the
+  current state. Jobs,
   with details too long for the card, reads
   `j/k move  s save  e easy apply  f filter  1-5 tabs  q quit  J/K scroll`
   (72 columns with the padding). Home reads
@@ -205,6 +208,21 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     - `j/k comments` shows only when the post has two comments or more, since
       with one or none `j` and `k` don't move anything: Lucia Brandt's post
       reads `l like  c comment  r repost  s send  v profile  esc back  q quit`.
+  - **The Notifications footer** follows the list and the selected
+    notification, in the order
+    `j/k move  enter <verb>  x delete  tab next  1-5 tabs  q quit`:
+    `j/k move` only with two notifications or more, `enter view` when the
+    selected one is about a profile, `enter message` when it is a message
+    and no `enter` hint when it is about nothing, and `x delete` with at
+    least one. So the seed reads
+    `j/k move  enter view  x delete  tab next  1-5 tabs  q quit` (60
+    columns), Casey Lindqvist's row
+    `j/k move  enter message  x delete  tab next  1-5 tabs  q quit` (63,
+    the longest), the searches row
+    `j/k move  x delete  tab next  1-5 tabs  q quit`, and with none left
+    it is `tab next  1-5 tabs  q quit`. There was room for everything, so
+    nothing was dropped. (Before targets it was always
+    `j/k move  tab next  1-5 tabs  q quit`.)
   - **The text boxes' footers** are fixed sets plus `←/→ cursor`, last,
     once the box holds text: in an empty box the arrows have nowhere to go,
     as `j/k comments` needs two comments. It says `cursor`, not `move`,
@@ -745,6 +763,16 @@ A conversation list (34 columns, at most half the width) and the open thread.
   what it showed before `n`: the thread that was open, or "Select a
   conversation". No empty conversation is ever added. Switching tabs drops
   it too, though from the reply box only `Esc` gets you out.
+- **A prefilled draft:** `Enter` on the "Congratulate Casey Lindqvist on
+  5 years at Pinecrest Studio" notification messages him as the picker
+  and `m` do (see "Notifications"), then puts
+  `Congratulations on 5 years, Casey!` in the reply box with the cursor at
+  its end, replacing whatever the box held. With no conversation with him
+  (the seed) that is his empty thread; once there is one, it is that
+  conversation, opened and marked read. The draft is an ordinary reply:
+  it edits as any does, `Enter` sends it (the first message creates his
+  conversation at the top of the list), and `Esc` discards it, with the
+  empty thread if that is what is open.
 
 ### Notifications
 
@@ -755,6 +783,45 @@ text, for the rest of that visit. `j`/`k`, or pressing `5` again, don't end
 the visit. Leaving the tab, by any route, clears the markers, so the next
 visit shows none until something new arrives (in this seeded app, nothing
 does).
+
+- **Targets:** as on LinkedIn, a notification is a link. Each one's
+  target is set in the seed (`Notification::target`), never worked out
+  from its text:
+
+  | Notification | Target |
+  |---|---|
+  | Maren Holt and 41 others reacted to your post | your own profile |
+  | Your post on terminal layouts passed 1,000 impressions | your own profile |
+  | Ines Okonkwo viewed your profile | Ines Okonkwo's profile |
+  | You appeared in 12 searches this week | none |
+  | Congratulate Casey Lindqvist on 5 years at Pinecrest Studio | a message to Casey Lindqvist, prefilled `Congratulations on 5 years, Casey!` |
+
+  Nothing on the row shows the target; the footer names it (`enter view`
+  or `enter message`, see "Layout").
+- **`Enter` on a profile target** opens that profile page over the tab,
+  exactly as `v` opens one elsewhere: first Activity post selected, the
+  same keys and footer. Opening it doesn't leave the tab, so the visit goes
+  on and the `●` markers stay, under the profile and after `Esc`, which
+  returns to the list with the same selection. Leaving from the profile
+  ends the visit, as leaving the tab by any route does: `1`-`4`,
+  `Tab`/`Shift-Tab`, `m` on Ines Okonkwo's profile (her conversation
+  opens), `Enter` on an Activity post, or a search jump. `5` closes the
+  profile and the visit goes on, as `5` on the tab does.
+- **`Enter` on a message target** messages Casey Lindqvist (`message`, as
+  the New message picker and profile `m` do), which leaves the tab and so
+  ends the visit, and prefills the reply box (see "Messaging"). The
+  notification stays.
+- **`Enter` on no target** (the searches one), or with no notifications,
+  does nothing, not even a toast.
+- **Delete (x):** `x` deletes the selected notification and toasts
+  "Notification deleted". The selection keeps its index, so the next one
+  slides under it, or it moves to the new last one when the last goes, as
+  removing an invitation does on My Network. Deleting doesn't end the
+  visit: the rest keep their `●`. The badge doesn't change (the visit
+  already cleared it). A deleted notification is gone for the rest of the
+  run, after leaving and coming back too. With none left the card keeps
+  its title and shows a dim `No notifications` where the first row's text
+  would start, and `x`, `Enter`, `j` and `k` do nothing, not even a toast.
 
 ### Search
 
@@ -872,7 +939,8 @@ With a query longer than the box and the cursor moved to its start with
 ### Profile
 
 `v` opens the profile of the person under the selection (see "Key
-bindings"). It replaces the body under the header, whichever tab it was
+bindings"), and `Enter` on a notification about a profile opens that one
+(see "Notifications"). It replaces the body under the header, whichever tab it was
 opened from, as LinkedIn's profile page does; the header and its active tab
 stay as they were. Captured from the real binary in a 120×30 tmux pane,
 after `v` on Maren Holt's post:
@@ -987,7 +1055,9 @@ struct Job          { title, company, location, workplace: Workplace,
 enum   Workplace    { Remote, Hybrid, OnSite }
 struct Conversation { name, headline, messages: Vec<Message>, unread: bool }
 struct Message      { from_me: bool, body: String, hours_ago: u32 }
-struct Notification { text, hours_ago: u32, unread: bool, is_new: bool }
+struct Notification { text, hours_ago: u32, unread: bool, is_new: bool,
+                      target: Option<Target> }
+enum   Target       { Profile(name), Message { name, draft } }
 struct Member       { name, headline, location, mutual: u32, about,
                       experience: Vec<Role>, connected: bool }
 struct Role         { title, company, years }
@@ -1003,6 +1073,13 @@ struct Role         { title, company, years }
 - **`Notification::unread` drives the badge, and `is_new` drives the `●`.**
   `is_new` is set from `unread` when you enter the tab and cleared when you
   leave it. Both are `false` in the seed except `unread` on three items.
+- **A notification's target is seed data.** `notification()` takes it as
+  its last argument: `Profile(name)` for a profile page (a member's, or
+  yours, named by the `YOU` constant that `profile()` uses too),
+  `Message { name, draft }` for a message to a connection with `draft` in
+  the reply box, or `None`. Nothing matches on the text, so rewording a
+  notification can't change where it goes. Deleting one removes it with
+  its target.
 - **`Post::id` never changes, and is set once, where the post is built.**
   The `post` helper takes it as its first argument, and `data::posts` hands
   each seed post the next id as it builds it (0 to 8, in feed order), so no
@@ -1031,7 +1108,7 @@ struct Role         { title, company, years }
 - **Seed:** you are "Jordan Vale" with 312 connections. 9 posts, 5 news items,
   3 invitations, 4 suggestions, 6 jobs (1 saved), 4 conversations (2 unread;
   five of your nine connections have none until you write to them),
-  5 notifications (3 unread) and 16 members, each with a real city, a few
+  5 notifications (3 unread, 4 with a target) and 16 members, each with a real city, a few
   sentences of About and two roles. Companies (Quillfeather Systems,
   Brightkettle, Pinecrest Studio, Harborline, Tinderbox Robotics, Larkspur
   Labs, and on Experience cards a few more, such as Ferngrove Analytics and
@@ -1045,7 +1122,7 @@ struct Role         { title, company, years }
 | `feed: Vec<Card>` | the Home feed, top to bottom. A `Card { post: PostId, repost: bool }` is a post's own card or your repost of it. Every post has exactly one own card, in the order of `posts`, and reposts go in between |
 | `tab: Tab` | `Home`, `Network`, `Jobs`, `Messaging`, `Notifications` |
 | `mode: Mode` | `Browse`, `PostDetail { comment }`, `CommentBox { comment }`, `Composer`, `Reply` |
-| `post_sel`, `network_sel`, `job_sel`, `chat_sel`, `notif_sel` | one selection per list, kept while you visit other tabs. `post_sel` indexes `feed`. `job_sel` indexes `jobs`, not the filtered list |
+| `post_sel`, `network_sel`, `job_sel`, `chat_sel`, `notif_sel` | one selection per list, kept while you visit other tabs. `post_sel` indexes `feed`. `job_sel` indexes `jobs`, not the filtered list. `notif_sel` is clamped when a notification is deleted, and is 0 with none left |
 | `job_filter: JobFilter` | `All`, `Remote`, `Hybrid`, `OnSite` or `Saved`: which jobs the Jobs list shows. Not persisted, but kept like a selection |
 | `job_scroll` | lines of the Jobs details card scrolled off the top, never more than `job_scroll_max`. Back to 0 when the selected job changes, kept like a selection otherwise |
 | `job_scroll_max` | how far the selected job's details can scroll on the current screen, set by `fit_job_details` |
@@ -1146,8 +1223,8 @@ struct Role         { title, company, years }
   box's text and its cursor, a byte index into `text` that is always on a
   `char` boundary, so no slice at it can panic. Its fields are private:
   `text()`, `cursor()` and `is_empty()` read it, `clear()` empties it with
-  the cursor at 0, and `TextField::from(&str)` (used by tests) puts the
-  cursor at the end. `TextField::on_key` does all the editing for all six
+  the cursor at 0, and `TextField::from(&str)` (used by tests, and for the
+  congratulations draft) puts the cursor at the end. `TextField::on_key` does all the editing for all six
   boxes (see "Text boxes" in "Key bindings") and reports what happened as an
   `Edit`: `Changed` when the text changed, `Unchanged` when it didn't (the
   cursor may have moved, or the key did nothing), or the key it leaves to
@@ -1193,7 +1270,8 @@ struct Role         { title, company, years }
   `members` order, so accepting an invitation adds them at once. Headlines
   aren't matched. `members` never holds you.
 - **Messaging someone** (`message(name)`) is what `Enter` in the New
-  message picker and `m` on a profile both do. With a conversation, it is
+  message picker, `m` on a profile and `Enter` on a notification that is
+  a message all do. With a conversation, it is
   `go_to_conversation`. For a connection without one, it switches to
   Messaging (`set_tab`, which closes a profile), clears `reply`, sets
   `new_chat` and focuses the reply box; `chat_sel`, `open_chat` and
@@ -1234,7 +1312,24 @@ struct Role         { title, company, years }
   feed with the same post selected.
   Entering Notifications from another tab copies each `unread` into `is_new`
   and clears `unread`. Leaving it clears `is_new`. Pressing `5` while already
-  there changes nothing.
+  there changes nothing. A profile opened over Notifications leaves `tab`
+  alone, so it is not leaving: every route out of it goes through
+  `set_tab`, which sees `Notifications` as the tab being left (and `5` as
+  staying).
+- **Acting on a notification** (`on_notifications_key`) reads the
+  selected one's target (`App::notification_target`, `None` with no
+  notifications). `Enter` on `Profile(name)` is `open_profile(name)`; on
+  `Message { name, draft }` it is `message(name)`, then, if that focused
+  the reply box, `reply = TextField::from(draft)`, so the draft replaces
+  what `message` cleared, with the cursor at the end. `None` does nothing.
+  Neither changes `notifications`, `notif_sel` or `is_new` itself.
+- **Deleting a notification** (`x` on Notifications) removes
+  `notifications[notif_sel]`, clamps `notif_sel` to the list (0 when
+  empty), as removing an invitation clamps `network_sel`, and toasts
+  "Notification deleted". It leaves every other `is_new` and `unread`
+  alone, so the markers stay and the badge stays 0. With none, `x` does
+  nothing. Notifications are stored nowhere else, so nothing is left
+  pointing at the deleted one.
 - **Removing an invitation** keeps `network_sel` and clamps it to the list. The
   next row slides under the cursor, or the cursor moves up when the last row
   goes. An empty list leaves it at 0, where `a`, `x` and `c` do nothing.
@@ -1268,7 +1363,7 @@ struct Role         { title, company, years }
   `open_chat`, clears `new_chat` and `reply` and focuses the reply box
   (`Mode::Reply`).
 - **A profile sits on top of `mode`,** like search. `v` (or `Enter` on My
-  Network) sets `profile_page` and leaves `tab`, `mode` and every selection
+  Network, or on a notification about a profile) sets `profile_page` and leaves `tab`, `mode` and every selection
   alone, so Esc (`profile_page = None`) puts back exactly what was there,
   including the post view's selected comment and the open thread. While it
   is open, `on_key` sends keys to `on_profile_key` (after search and the
@@ -1346,8 +1441,14 @@ Per tab:
 | Messaging | `Enter` | open the selected conversation, mark it read, focus the reply box |
 | Messaging | `n` | open the New message picker over the list (from the list, not the reply box) |
 | Messaging | `v` | open the profile of the selected conversation's person (the one under the cursor, not the open thread), from the list |
+| Notifications | `Enter` | open what the selected notification is about: a profile page over the tab (yours, or Ines Okonkwo's), which keeps the visit going, or a message to Casey Lindqvist with `Congratulations on 5 years, Casey!` in the reply box, which leaves the tab. Nothing on one about nothing |
+| Notifications | `x` | delete the selected notification: "Notification deleted", the next one (or the new last) selected, the other markers kept |
 
-`v` does nothing on Jobs and Notifications, and on a profile. `f` does
+`v` does nothing on Jobs and Notifications, and on a profile. `x` does
+nothing in the feed, on Jobs and on Messaging, not even a toast. `Enter`
+does nothing on Jobs, and on Notifications on "You appeared in 12
+searches this week". With no notifications left, `x`, `Enter`, `j` and `k`
+do nothing there, not even a toast. `f` does
 nothing on Home (feed and post view), My Network, Messaging, Notifications
 and a profile, not even a toast. `n` does nothing on Home (feed and post
 view), My Network, Jobs, Notifications and a profile, not even a toast. On Jobs with an empty filtered list, `s`,
@@ -1363,7 +1464,7 @@ view), My Network, Jobs, Notifications and a profile, not even a toast. On Jobs 
 | `a` / `x` | accept / ignore their pending invitation, exactly as on My Network (same toasts, connections, badge and clamped `network_sel`). The profile stays open: accepted, it shows `1st` and ` Message `; ignored, `2nd` and no action |
 | `c` | connect to / withdraw from their suggestion, as on My Network. The button follows at once |
 | `m` | message them (`message`): your conversation with them opens as `Enter` on Messaging opens it (`open_conversation`: Messaging, marked read, reply draft cleared, reply box focused); a connection without one gets an empty thread on Messaging, exactly as picking them in the New message picker does. That includes an invitation you've just accepted there. Nothing on a pending invitation, a suggestion or your own profile |
-| `Esc` | close the profile, back to exactly the tab, mode and selections it was opened from |
+| `Esc` | close the profile, back to exactly the tab, mode and selections it was opened from (on Notifications, with the visit's markers) |
 | `/` | search over the profile. Esc from search returns to it; a jump closes it |
 | `1`-`5`, `Tab`, `Shift-Tab` | switch tab, closing the profile, as from the post view |
 | `q` | quit |
@@ -1496,8 +1597,8 @@ workedin/
   src/
     main.rs     ratatui::init()/restore() plus cursor::Show, the panic hook, the event loop
                 (which fits the job details scroll to the screen before each frame)
-    app.rs      state, key handling, badges, search, sending, messaging, profiles. No
-                rendering, no I/O
+    app.rs      state, key handling, badges, search, sending, messaging, profiles,
+                notification targets. No rendering, no I/O
     data.rs     seed profile, posts, news, people, jobs, conversations, notifications,
                 and one member profile per person
     ui.rs       draw(frame, &App): all rendering, pure
@@ -1547,9 +1648,9 @@ normal screen. The injected panic was then removed.
 
 ## Testing
 
-232 unit tests, run with `cargo test` (about 25 s):
+253 unit tests, run with `cargo test` (about 25 s):
 
-- **`app.rs`** (124), on the seed data:
+- **`app.rs`** (140), on the seed data:
   - Like adds 1 to reactions and a second press restores the count.
   - The post view opens on Enter, `j`/`k` walk its comments, and Esc returns
     to the same post. Switching tabs closes it.
@@ -1955,7 +2056,55 @@ normal screen. The injected panic was then removed.
       box, search (on Home and over Messaging), the Send picker, the New
       message picker and an empty thread's reply box, opening and dropping
       nothing.
-- **`ui.rs`** (108), rendering into a `TestBackend`:
+  - Notifications, with `SEED_MARKERS` (the three unread ones) as the
+    visit's markers:
+    - The seed: each notification's text, age, `unread`, `is_new` and
+      target exactly as in the table in "Notifications"; Casey Lindqvist
+      is a connection with no conversation.
+    - `Enter` on rows 0 and 1 opens your own profile, on row 2 Ines
+      Okonkwo's, each with post 0 selected, the tab still Notifications,
+      no toast and the markers kept; `j` on hers stays on her one post.
+      On row 3 it changes nothing in the snapshot, toasts nothing and
+      opens no profile or thread.
+    - Over Notifications, Ines Okonkwo's profile keeps the markers while
+      open (`j`, `k`) and after `Esc`, which shows row 2 selected again
+      with the badge at 0; so does your own from row 1. `5` closes it and
+      keeps the markers and the selection. `2`, `Tab`, `Shift-Tab`, `m`,
+      `Enter` on her Activity post and a `typo` search jump each leave
+      the tab, close the profile and clear the markers, and the next
+      visit has none. Her `m` opens her conversation with an empty draft.
+    - Casey Lindqvist: `Enter` on row 4 opens his empty thread on
+      Messaging (`Reply`, `new_chat` his, `chat_sel` 0 and `open_chat`
+      `None` as they were, four conversations) with exactly
+      `Congratulations on 5 years, Casey!` and the cursor at its end, no
+      toast, the markers cleared and all five notifications still there.
+      `Backspace`, typing, `Home` and typing edit it like any reply.
+      Sending it puts his conversation first holding exactly that
+      message, `chat_sel` 0 and `open_chat` 0; back on Notifications (row
+      4 kept), with his conversation marked unread by hand, `Enter` opens
+      it read, with no empty thread, the draft prefilled again and no
+      conversation added, and sending appends. `Esc` from the empty
+      thread drops it and the draft, with nothing open and no
+      conversation added. A draft already in the box (`half a reply`) is
+      replaced, with and without his conversation. ` x5` is typed after
+      the draft, deleting nothing and switching no tab.
+    - `x` on row 1 deletes it with "Notification deleted", row 1 is now
+      Ines Okonkwo's, the markers read `[true, true, false, false]` and
+      the badge is 0; `x` on the last row selects the new last; after `1`
+      and `5` the deleted ones are still gone and no row is marked.
+      Deleting all five from row 2 keeps `notif_sel` at `min(2, len - 1)`;
+      with none, `x`, `Enter`, `j` and `k` change nothing and toast
+      nothing, and after `4` and `5` there are still none.
+    - `v`, `n`, `f`, `s`, `e`, `l`, `r`, `p`, `a` and `c` on row 4 change
+      nothing: the snapshot, no toast, profile, overlay or draft.
+    - Search over Notifications types `x` and deletes nothing;
+      `viewed your profile` finds nothing, and `Enter` toasts "No
+      results".
+    - `x` still ignores an invitation on My Network and on a profile
+      (which stays open), deletes your comment in the post view, and does
+      nothing in the feed, with the five notifications untouched each
+      time.
+- **`ui.rs`** (113), rendering into a `TestBackend`:
   - The helpers `age`, `thousands`, `count`, `wrap`, `hard_wrap`,
     `truncate` and `first_visible`, plus `width_of`, `head` and `tail`
     (`around_cursor` and `wrap_with_cursor` under "Cursor rendering"). The
@@ -1963,7 +2112,7 @@ normal screen. The injected panic was then removed.
   - At 120×30, Home shows all three columns, in order. At 90×30 the sidebar
     is gone, and at 70×30 the profile card is too. The exact thresholds: the
     sidebar shows at 100 but not 99, and the card at 80 but not 79.
-  - Every size from 1×1 to 140×40 renders without panicking, for 45 states:
+  - Every size from 1×1 to 140×40 renders without panicking, for 52 states:
     Home, Home with two reposts around a published post (Maren Holt's
     repost selected), post view, the post view of a repost, comment box (empty and with text), post view after
     commenting, composer (empty and with text), My Network (invitation and
@@ -1979,7 +2128,10 @@ normal screen. The injected panic was then removed.
     the New message picker (empty, with `o`, with no match, and over Maren
     Holt's thread with the second row selected) and Tobias Ferreira-Lund's
     empty thread (empty, with text, after sending, and over Maren Holt's
-    thread). One thread per state.
+    thread), and Notifications with Casey Lindqvist's row selected, with
+    the searches row, after deleting the last row, down to Casey's one
+    row, with none, with Ines Okonkwo's profile over it, and Casey's empty
+    thread with the congratulations draft. One thread per state.
   - Card counts and `Like` → `Liked`. A published post renders first with
     `now`. The post view shows the full body and comments.
   - Reposts at 120×30: after `r` on Maren Holt's post the first card is
@@ -2057,7 +2209,7 @@ normal screen. The injected panic was then removed.
   - My Network, Jobs and Messaging contents, including `◷ Pending`,
     `✔ Applied`, unread markers and the reply box.
   - Every state's hint set is at most 80 columns, and is what the footer
-    shows at 80×24. `every_state` holds 28 different sets: the 12 base
+    shows at 80×24. `every_state` holds 32 different sets: the 12 base
     footers (the post view with someone else's comment selected, and each
     text box empty, the New message picker included, and Jobs fitted to
     60×20, with `J/K scroll`), the post view with your comment, 6 profile
@@ -2065,7 +2217,10 @@ normal screen. The injected panic was then removed.
     Holt's, `enter open  m message  …`, and an accepted invitation's is
     `m message  esc back  1-5 tabs  q quit`), the 6 text boxes holding
     text, which add `←/→ cursor`, and the Jobs footers with nothing fitted
-    (no `J/K scroll`), for one shown job and for an empty list. The post view footer reads exactly
+    (no `J/K scroll`), for one shown job and for an empty list, and the
+    Notifications footers for a profile target (the seed's, now the base
+    one), a message target, no target, a single notification (Casey's) and
+    none. The post view footer reads exactly
     `j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit`
     (80 columns with the padding) and the
     comment box's `type write  backspace delete  enter post  esc cancel`.
@@ -2395,6 +2550,31 @@ normal screen. The injected panic was then removed.
       and ending with its border at exactly its width, with the `▏` inside
       once wherever there is room, and the thread card keeps its border.
 
+  - Notifications:
+    - Footers at 80×24, exactly: rows 0, 1 and 2
+      `j/k move  enter view  x delete  tab next  1-5 tabs  q quit`, row 3
+      `j/k move  x delete  tab next  1-5 tabs  q quit`, row 4
+      `j/k move  enter message  x delete  tab next  1-5 tabs  q quit` (63
+      columns, the longest), Maren Holt's row alone
+      `enter view  x delete  tab next  1-5 tabs  q quit`, Casey's alone
+      `enter message  x delete  …`, the searches row alone
+      `x delete  tab next  1-5 tabs  q quit`, and none
+      `tab next  1-5 tabs  q quit`; each at most 80.
+    - Every key those footers name changes the screen (`hint_keys` now
+      maps `tab` to `Tab`), and the ones left out don't: `Enter` on the
+      searches row, `j`/`k` with one, and `j`, `k`, `Enter` and `x` with
+      none.
+    - After `x` on row 1, at 120×30 and 80×24: the card titled
+      ` Notifications `, `terminal layouts` gone, two `●` (Maren Holt's
+      and Ines Okonkwo's, hers with the bar), the searches and Casey rows
+      still there and no badge. The toast reads `Notification deleted`.
+    - With none, at 120×30 and 80×24: the title kept, `No notifications`
+      on the first row inside, dim, where a row's text starts, and no bar,
+      `●` or age. The label is single width.
+    - The seed, after a delete, one left and none, at every size from 1×1
+      to 90×30: the card has every row starting and ending with its border
+      at exactly its width.
+
 These were checked by breaking the code on purpose and restoring it:
 case-sensitive matching fails 8 tests (including the `BRIGHT` one), taking
 highlight offsets from the lowercased string fails the `match_ranges` and
@@ -2674,6 +2854,50 @@ After the movable cursor, the binary was run in a 120×30 private tmux
 session (`tmux -L wcursor`): the comment, Send picker and search captures
 above came out as before but for the footer, and `←` and `Home` moved the
 `▏` as captured.
+
+For notification targets, each break was caught and then restored. Not
+clamping `notif_sel` after a delete fails 4
+(`x_deletes_the_selected_notification_and_keeps_the_index`,
+`deleting_every_notification_leaves_keys_that_do_nothing`,
+`notifications_footers_name_only_what_works` and
+`every_key_the_notifications_footer_names_does_something`); not
+prefilling the reply box, or prefilling it with the cursor at 0, fails 4
+each, including
+`congratulating_casey_opens_his_empty_thread_with_the_draft` and
+`the_congratulations_replace_a_draft_in_the_reply_box`; clearing the
+markers when a profile opens fails 3, including
+`esc_from_a_profile_over_notifications_keeps_the_visit_and_selection`;
+clearing them on a delete fails 2
+(`x_deletes_the_selected_notification_and_keeps_the_index` and
+`notifications_show_what_is_left_after_a_delete`); toasting on `Enter`
+with no target fails 3, including
+`enter_on_a_notification_about_nothing_does_nothing`; always showing
+`enter view`, or always `j/k move`, fails 3 each
+(`notifications_footers_name_only_what_works`,
+`every_key_the_notifications_footer_names_does_something` and
+`every_hint_set_fits_80_columns`); and not drawing `No notifications`
+fails `no_notifications_says_so_under_the_title`.
+
+Three existing tests changed with notification targets:
+`every_hint_set_fits_80_columns` counts 32 hint sets instead of 28 (the
+new Notifications states add five, and the seed's set replaces the old
+fixed one); `hint_keys`, shared by the "every key a footer names does
+something" tests, maps `tab` to `Tab`, since no footer those tests saw
+said `tab next` before; and `no_double_width_characters` also checks a
+message target's name and draft, new seed strings.
+
+After notification targets, the binary was run in a 120×30 private tmux
+session (`tmux -L wnotif`): `5` showed the footer
+`j/k move  enter view  x delete  tab next  1-5 tabs  q quit`, `j` and `x`
+"Notification deleted" with the two other markers kept and Ines Okonkwo's
+row under the bar, `j` the footer without `enter`, `Enter` there nothing,
+and `j` and `Enter` Casey Lindqvist's empty thread with
+`Congratulations on 5 years, Casey!▏` in the reply box. Resized to 80×24,
+deleting the rest showed `No notifications` under the title and
+`tab next  1-5 tabs  q quit`. In a second session (`tmux -L wnotif2`),
+`5`, `jj` and `Enter` showed Ines Okonkwo's profile with
+`enter open  m message  esc back  1-5 tabs  q quit`, `Esc` the list with
+her row selected and all three `●`, and `k` and `Enter` your own profile.
 
 ## Ideas
 

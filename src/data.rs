@@ -129,6 +129,19 @@ pub(crate) struct Conversation {
     pub unread: bool,
 }
 
+/// What a notification is about: where `Enter` on it takes you.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// A profile page: a member's, by name, or yours (`YOU`).
+    Profile(&'static str),
+    /// A message to `name`, a connection, with `draft` already in the reply
+    /// box.
+    Message {
+        name: &'static str,
+        draft: &'static str,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Notification {
     pub text: &'static str,
@@ -137,11 +150,18 @@ pub(crate) struct Notification {
     /// Unread when you last opened the Notifications tab. Drawn with `●`
     /// until you leave the tab, even though `unread` is already cleared.
     pub is_new: bool,
+    /// What it is about, if anything. Set in the seed, never worked out
+    /// from `text`.
+    pub target: Option<Target>,
 }
+
+/// Your name, as `profile()` has it and a notification about your own
+/// profile names it.
+const YOU: &str = "Jordan Vale";
 
 pub(crate) fn profile() -> Profile {
     Profile {
-        name: "Jordan Vale",
+        name: YOU,
         headline: "Software Engineer at Quillfeather Systems",
         connections: 312,
     }
@@ -612,29 +632,50 @@ pub(crate) fn conversations() -> Vec<Conversation> {
     ]
 }
 
-fn notification(text: &'static str, hours_ago: u32, unread: bool) -> Notification {
+fn notification(
+    text: &'static str,
+    hours_ago: u32,
+    unread: bool,
+    target: Option<Target>,
+) -> Notification {
     Notification {
         text,
         hours_ago,
         unread,
         is_new: false,
+        target,
     }
 }
 
 pub(crate) fn notifications() -> Vec<Notification> {
     vec![
-        notification("Maren Holt and 41 others reacted to your post", 1, true),
+        notification(
+            "Maren Holt and 41 others reacted to your post",
+            1,
+            true,
+            Some(Target::Profile(YOU)),
+        ),
         notification(
             "Your post on terminal layouts passed 1,000 impressions",
             3,
             true,
+            Some(Target::Profile(YOU)),
         ),
-        notification("Ines Okonkwo viewed your profile", 5, true),
-        notification("You appeared in 12 searches this week", 26, false),
+        notification(
+            "Ines Okonkwo viewed your profile",
+            5,
+            true,
+            Some(Target::Profile("Ines Okonkwo")),
+        ),
+        notification("You appeared in 12 searches this week", 26, false, None),
         notification(
             "Congratulate Casey Lindqvist on 5 years at Pinecrest Studio",
             48,
             false,
+            Some(Target::Message {
+                name: "Casey Lindqvist",
+                draft: "Congratulations on 5 years, Casey!",
+            }),
         ),
     ]
 }
