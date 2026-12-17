@@ -30,9 +30,63 @@ pub(crate) struct Post {
     pub hours_ago: u32,
     /// Owned, because posts published from the composer hold typed text.
     pub body: String,
+    /// Everyone's reactions, yours included once while you have one.
     pub reactions: u32,
     pub comments: Vec<Comment>,
-    pub liked: bool,
+    /// Your reaction, if any. `None` on every seed post and on every post
+    /// you publish, so `reactions` never counts you to begin with.
+    pub reaction: Option<Reaction>,
+}
+
+/// One of the six reactions LinkedIn offers, in the reaction bar's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reaction {
+    Like,
+    Celebrate,
+    Support,
+    Love,
+    Insightful,
+    Funny,
+}
+
+impl Reaction {
+    pub(crate) const ALL: [Reaction; 6] = [
+        Reaction::Like,
+        Reaction::Celebrate,
+        Reaction::Support,
+        Reaction::Love,
+        Reaction::Insightful,
+        Reaction::Funny,
+    ];
+
+    /// Its name in the reaction bar.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Reaction::Like => "Like",
+            Reaction::Celebrate => "Celebrate",
+            Reaction::Support => "Support",
+            Reaction::Love => "Love",
+            Reaction::Insightful => "Insightful",
+            Reaction::Funny => "Funny",
+        }
+    }
+
+    /// What the action row shows in place of `Like` once it is yours:
+    /// `Liked`, or the reaction's name.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Reaction::Like => "Liked",
+            other => other.name(),
+        }
+    }
+
+    /// Where it sits in `ALL`.
+    pub(crate) fn index(self) -> usize {
+        Reaction::ALL
+            .iter()
+            .position(|&r| r == self)
+            .expect("every reaction is listed in Reaction::ALL")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -193,7 +247,7 @@ fn post(
         body: body.to_owned(),
         reactions,
         comments,
-        liked: false,
+        reaction: None,
     }
 }
 

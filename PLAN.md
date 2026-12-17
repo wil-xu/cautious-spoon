@@ -13,7 +13,9 @@ disagree, fix whichever one is wrong. Don't let them drift apart.
   box and five tabs with red count badges, a three-column Home (profile card,
   feed, news), and the familiar My Network, Jobs, Messaging and Notifications
   pages.
-- It responds the way LinkedIn does: liking posts, opening a post with its
+- It responds the way LinkedIn does: liking posts or picking another
+  reaction for them (Celebrate, Support, Love, Insightful or Funny, from a
+  reaction bar on `L`), opening a post with its
   comments, commenting on it and deleting your own comments, sending a post
   to a conversation, reposting it to the top of your feed, writing a post, accepting or ignoring invitations,
   sending connection requests, saving jobs and applying, narrowing the jobs
@@ -37,7 +39,7 @@ disagree, fix whichever one is wrong. Don't let them drift apart.
 
 - Real LinkedIn data or accounts (would need auth and APIs, and raises privacy
   concerns).
-- Persisting state between runs. Likes, reposts, posts, comments,
+- Persisting state between runs. Reactions, reposts, posts, comments,
   connections, saved jobs and messages reset on restart.
 - Mouse support.
 
@@ -69,8 +71,9 @@ cargo clippy --all-targets -- -D warnings
 Captured from the real binary in a 120×30 tmux pane (re-captured after the
 narrow-header, wide-text and notification changes, and unchanged by them;
 re-captured again after the Send picker, which only added `s send` to the
-footer, after Repost, which only changed the footer again, and after
-profile pages, which swapped `1-5 tabs` for `v profile` in it):
+footer, after Repost, which only changed the footer again, after
+profile pages, which swapped `1-5 tabs` for `v profile` in it, and after
+reactions, which swapped `p post` for `L react`; the rest was identical):
 
 ```
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
@@ -102,7 +105,7 @@ profile pages, which swapped `1-5 tabs` for `v profile` in it):
                         │ Technical Recruiter at Harborline Talent                       │
                         │ We're hiring! Harborline Logistics is looking for a Site       │
                         ╰────────────────────────────────────────────────────────────────╯
- j/k move  l like  enter open  p post  r repost  s send  v profile  q quit
+ j/k move  l like  L react  enter open  r repost  s send  v profile  q quit
 ```
 
 **No emoji, on purpose.** Every glyph is a single-width character:
@@ -152,7 +155,8 @@ The screen is a header (3 rows), a body, and a footer (1 row).
 - **Footer:** key hints for the current tab and mode. A toast replaces them
   (white on blue) until the next key press. Every hint set fits on one line at
   80 columns. **A hint names only a key that does something right now.**
-  Most sets are fixed: Home, My Network and the Messaging list. Jobs'
+  Most sets are fixed: Home, My Network, the Messaging list and the
+  reaction bar's, `←/→ choose  enter react  esc cancel` (37). Jobs'
   (`jobs_hints`, below), Notifications' (`notifications_hints`, below),
   the post view's (`post_view_hints`), a profile's (`profile_hints`,
   below) and the six text boxes' (`text_box_hints`) are built from the
@@ -160,10 +164,10 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   with details too long for the card, reads
   `j/k move  s save  e easy apply  f filter  1-5 tabs  q quit  J/K scroll`
   (72 columns with the padding). Home reads
-  `j/k move  l like  enter open  p post  r repost  s send  v profile  q quit`
-  (75), the post view
-  `j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit`
-  (80) with someone else's comment selected, My Network
+  `j/k move  l like  L react  enter open  r repost  s send  v profile  q quit`
+  (76), the post view
+  `j/k comments  l like  L react  r repost  s send  v profile  esc back  q quit`
+  (78) with someone else's comment selected, My Network
   `j/k move  a accept  x ignore  c connect  v profile  tab next  1-5 tabs  q quit`
   (80) and Messaging
   `j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit`
@@ -174,6 +178,19 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   view `1-5 tabs`. To make room for `v profile` (11 columns), Home dropped
   `1-5 tabs` too (74 + 11 would be 85). Both keys still work there. My
   Network had exactly 11 columns to spare, so it gives nothing up.
+  - **`L react`** (9 columns) goes right after `l like`, the two ways to
+    react, in the feed's and the post view's footers. Neither had room:
+    Home would have been 84 and the post view 89. Each dropped the hint
+    whose key the screen already spells out in a "press" prompt: Home
+    dropped `p post` (the box at the top of the feed reads
+    `✎ Start a post  (press p)`), and the post view dropped `c comment`
+    (the "Add a comment" box under the comments reads
+    `Press c to comment`). Both keys still work. The alternatives were
+    worse: `q quit` or `s send` alone saves too little, `esc back` is the
+    way out of the post view, `x delete` has no other cue, and
+    `j/k comments` and `x delete` already show only when they work. While
+    the bar is open the footer is its own set (above), since the bar
+    takes every key.
   - **The Jobs footer** follows the filtered list. To make room for
     `f filter` (10 columns; with it the old set would be 82), Jobs dropped
     `tab next`, as Home did first. `Tab` still works, `1-5 tabs` names the
@@ -197,17 +214,17 @@ The screen is a header (3 rows), a body, and a footer (1 row).
       (`App::is_yours`, the same check `x` makes before deleting), so the
       hint is there whenever `x` would delete and never otherwise. With
       `v profile` there is room for only one of `x delete` and `r repost`
-      (each 10 columns; all three would be 90), so `x delete` takes
-      `r repost`'s place:
-      `j/k comments  l like  c comment  x delete  s send  v profile  esc back  q quit`
-      (80). `r` still reposts, and Repost is still spelled out on the card's
+      (each 10 columns; with `L react`, both would be 88), so `x delete`
+      takes `r repost`'s place:
+      `j/k comments  l like  L react  x delete  s send  v profile  esc back  q quit`
+      (78). `r` still reposts, and Repost is still spelled out on the card's
       action row just above. `x delete` wins because deleting has no other
       cue on screen, and you only see it with your own comment selected.
       Dropping `q quit` or shortening `j/k comments` would not have been
       enough on its own, and `esc back` is how you leave the post view.
     - `j/k comments` shows only when the post has two comments or more, since
       with one or none `j` and `k` don't move anything: Lucia Brandt's post
-      reads `l like  c comment  r repost  s send  v profile  esc back  q quit`.
+      reads `l like  L react  r repost  s send  v profile  esc back  q quit`.
   - **The Notifications footer** follows the list and the selected
     notification, in the order
     `j/k move  enter <verb>  x delete  tab next  1-5 tabs  q quit`:
@@ -314,10 +331,14 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   - the author's headline, truncated with `…`,
   - the body, word-wrapped and cut to 3 rows, the last ending in `…more`,
   - `N reactions · M comments` (singular for 1, thousands with commas),
-  - `Like  Comment  Repost  Send`, where Like becomes a blue `Liked` and,
-    once you've reposted the post, Repost becomes a blue `Reposted`, both
-    bold. Like (`l`), Comment (`c` in the post view), Repost (`r`) and Send
-    (`s`) all work.
+  - `Like  Comment  Repost  Send`, where Like becomes your reaction, bold
+    in its color (`reaction_color`): a light blue `Liked`, a green
+    `Celebrate`, a magenta `Support`, a red `Love`, a yellow `Insightful` or
+    a cyan `Funny`. Once you've reposted the post, Repost becomes a blue
+    `Reposted`, also bold. Like (`l`, or `L` for the reaction bar), Comment
+    (`c` in the post view), Repost (`r`) and Send (`s`) all work. The
+    counts line above it reads `N reactions · M comments` whatever your
+    reaction.
 - **Reposts:** `r` puts a repost card at the top of the feed. It is the same
   post shown a second time, not a copy: one dim line,
   `Jordan Vale reposted this · now` (your profile name; `reposted_line`),
@@ -328,7 +349,7 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   that, the line keeps the whole words that fit and ends in `…`
   (`Jordan Vale reposted…`, `Jordan Vale…`), never stopping on the lone `·`
   or partway through a word; only when not even `Jordan…` fits is the first
-  word cut (`Jor…`). A like or a comment on
+  word cut (`Jor…`). A reaction or a comment on
   either shows on both, and both say `Reposted`. A post you haven't reposted
   looks as it always did.
 
@@ -355,6 +376,120 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   │ 342 reactions · 3 comments                                     │
   │ Like  Comment  Reposted  Send                                  │
   ╰────────────────────────────────────────────────────────────────╯
+  ```
+- **Reaction bar (L):** `L` in the feed or the post view opens a bar of
+  the six reactions for the selected post (on a repost card, the
+  original), focused on your reaction, or on Like when you have none. It
+  replaces the action row of the selected card (in the post view, the
+  post's action row) and nothing else, so no card changes height and
+  nothing moves. It reads `Like  Celebrate  Support  Love  Insightful
+  Funny` (49 columns, two spaces between names, no padding). The focused
+  name is white on blue and bold, like the ` Message ` button but without
+  its padding, so the row never shifts as the focus moves. Your reaction,
+  when it isn't focused, is bold in its color from the action row (`Like`
+  in light blue). The other names are gray.
+  - **Narrow bars** (`reaction_bar_line`): the whole bar shows whenever
+    it fits, as on the 52-column card at 80×24 and the 62-column one at
+    120×30. Otherwise it shows whole names only, with a dim `…` for the
+    hidden names on each side that has any, spaced like a name (one
+    column, two spaces from its neighbor). The run starts at the earliest
+    name from which, extended to the right as far as fits, it still
+    reaches the focused name, and it extends as far right as fits. Every
+    name added widens the run, so that start is simply the earliest name
+    from which the names up to the focused one fit with their `…`
+    markers. At 36 columns that gives `Like  Celebrate  Support  Love  …`
+    focused on Like, and `…  Support  Love  Insightful  Funny` focused on
+    Insightful or Funny; at 26, focused on Insightful,
+    `…  Love  Insightful  Funny`, exactly 26 columns, with no `…` on the
+    right since nothing is hidden there (at 25 it is
+    `…  Love  Insightful  …`). When not even the focused name
+    with its markers fits, it shows alone, cut with `…` by display width
+    (`truncate`), and at 0 columns nothing shows. The line is never wider
+    than the row, so it never reaches the card's border.
+  - **In the post view the bar never opens out of sight.** The view
+    normally scrolls just far enough to show the end of the selected
+    comment, which with a comment far enough down puts the action row
+    above the top. While the bar is open, `render_post_detail` scrolls
+    just far enough that the bar's row shows too: up to it, so it is the
+    top row, when the selected comment has pushed it off; down to it when
+    a long post leaves it below the rows shown. On a card whose inside is
+    exactly the comment box's 3 rows, which would leave the post none,
+    the (unfocused) box gives way while the bar is open. Nothing is
+    stored, so when the bar closes the view is exactly as before `L`: the
+    same comment selected, the same scroll, the box back. Whenever the
+    Post card has a row inside, the bar is on it.
+  - **In the feed** the bar is the selected card's last row. The feed
+    scrolls to keep the selected card whole when it fits, so the bar shows
+    at every normal size; on a screen too short for the whole card (under
+    16 rows at 80 columns, where Maren Holt's 9-row card is cut at the
+    bottom) the action row, and so the bar, is cut off with it.
+
+  Captured from the real binary in an 80×24 tmux pane, after `j`, `l`,
+  `L` and `→` three times (Tobias Ferreira-Lund's post, liked, the focus
+  on Love; plain text doesn't show that `Love` is white on blue and
+  `Like` bold light blue):
+
+  ```
+  ╭──────────────────────────────────────────────────────────────────────────────╮
+  │ in     1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
+  ╰──────────────────────────────────────────────────────────────────────────────╯
+  ╭ You ─────────────────╮╭──────────────────────────────────────────────────────╮
+  │ Jordan Vale          ││ ✎ Start a post  (press p)                            │
+  │ Software Engineer at │╰──────────────────────────────────────────────────────╯
+  │ Quillfeather Systems │╭──────────────────────────────────────────────────────╮
+  │                      ││ Tobias Ferreira-Lund · 4h                            │
+  │ Connections      312 ││ Product Manager at Brightkettle                      │
+  │ Saved jobs         1 ││ Unpopular opinion: the best meeting is the one that  │
+  ╰──────────────────────╯│ turns into a doc.                                    │
+                          │ Write the decision down, share it, and give pe …more │
+                          │ 1,205 reactions · 2 comments                         │
+                          │ Like  Celebrate  Support  Love  Insightful  Funny    │
+                          ╰──────────────────────────────────────────────────────╯
+                          ╭──────────────────────────────────────────────────────╮
+                          │ Ines Okonkwo · 6h                                    │
+                          │ Technical Recruiter at Harborline Talent             │
+                          │ We're hiring! Harborline Logistics is looking for a  │
+                          │ Site Reliability Engineer to keep our shipping       │
+                          │ dashboards green. On-site in Rotterdam, great …more  │
+                          │ 87 reactions · 1 comment                             │
+                          ╰──────────────────────────────────────────────────────╯
+   ←/→ choose  enter react  esc cancel
+  ```
+
+  `Enter` then made the row `Love  Comment  Repost  Send`, still with
+  1,205 reactions, and the footer Home's again. Resized to 40×24, `L` and
+  `→` five times showed `│ …  Support  Love  Insightful  Funny  │`.
+
+  Captured the same way, Maren Holt's post view after `Enter`, `j`, `j`
+  (her third comment selected, the action row scrolled off) and `L`: the
+  bar is the top row inside the card, and `Esc` gave back the screen from
+  before `L` exactly.
+
+  ```
+  ╭──────────────────────────────────────────────────────────────────────────────╮
+  │ in     1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
+  ╰──────────────────────────────────────────────────────────────────────────────╯
+  ╭ You ─────────────────╮╭ Post ────────────────────────────────────────────────╮
+  │ Jordan Vale          ││ Like  Celebrate  Support  Love  Insightful  Funny    │
+  │ Software Engineer at ││ ──────────────────────────────────────────────────── │
+  │ Quillfeather Systems ││ Comments                                             │
+  │                      ││                                                      │
+  │ Connections      312 ││   Felix Abernathy · 1h                               │
+  │ Saved jobs         1 ││   Software Engineering Intern at Quillfeather Syste… │
+  ╰──────────────────────╯│   Can confirm. I pushed twice before lunch today and │
+                          │   both runs finished.                                │
+                          │                                                      │
+                          │   Ravi Tenorio · 1h                                  │
+                          │   Engineering Manager at Quillfeather Systems        │
+                          │   The deleted suite is my favorite part. Nobody      │
+                          │   missed it.                                         │
+                          │                                                      │
+                          │ ┃ Hana Sorensen · now                                │
+                          │ ╭ Add a comment ───────────────────────────────────╮ │
+                          │ │ Press c to comment                               │ │
+                          │ ╰──────────────────────────────────────────────────╯ │
+                          ╰──────────────────────────────────────────────────────╯
+   ←/→ choose  enter react  esc cancel
   ```
 - **Right, "WorkedIn News"** (`SIDEBAR_WIDTH = 30`): "Top stories", each with
   its age and reader count.
@@ -1043,8 +1178,9 @@ invitation posts.
 struct Profile      { name, headline, connections: u32 }
 struct Post         { id: PostId, author, headline, hours_ago: u32,
                       body: String, reactions: u32, comments: Vec<Comment>,
-                      liked: bool }
+                      reaction: Option<Reaction> }
 struct PostId(u32)
+enum   Reaction     { Like, Celebrate, Support, Love, Insightful, Funny }
 struct Comment      { author, headline, hours_ago: u32, body: String }
 struct News         { title, hours_ago: u32, readers: u32 }
 struct Person       { name, headline, mutual: u32 }
@@ -1086,6 +1222,15 @@ struct Role         { title, company, years }
   `Post` ever exists with a placeholder id. `App::publish` gives a new post
   one more than the highest id. Feed cards name their post by id, because
   publishing inserts at the front of `posts` and shifts every index.
+- **`Post::reaction` is yours, and `reactions` counts it once.**
+  `reactions` is everyone's, yours included while `reaction` is `Some`.
+  Every seed post and every post you publish starts with `None`, so the
+  seed counts are everyone else's. Reacting from none adds 1, switching
+  from one reaction to another adds nothing, and taking yours away
+  (`l`) takes 1 off. `Reaction::ALL` is the bar's order, `name()` its
+  text in the bar and `label()` what the action row shows (`Liked` for
+  Like, the name otherwise). The colors are `ui.rs`'s
+  (`reaction_color`).
 - **The comment count is `comments.len()`.** Unlike workit, there is no
   separate displayed total, so the card and the post view always agree,
   including right after you comment.
@@ -1132,6 +1277,7 @@ struct Role         { title, company, years }
 | `search: Option<Search>` | `Some { query, selected }` while search is open. `query` is a `TextField`, `selected` indexes `App::search_hits` |
 | `send: Option<SendPicker>` | `Some { query, selected }` while the Send picker is open. `query` is the filter, a `TextField`, and `selected` indexes `App::send_recipients` |
 | `new_message: Option<NewMessagePicker>` | `Some { query, selected }` while the New message picker is open. `query` is the filter, a `TextField`, and `selected` indexes `App::connections` |
+| `reaction_bar: Option<Reaction>` | `Some(focus)` while the reaction bar is open over the selected post, `focus` being the focused name. Opened by `L` on Home (feed or post view) on your reaction, or `Like` |
 | `profile_page: Option<ProfilePage>` | `Some { name, post }` while a profile is open over the current tab and mode. `name` is whose (a member's or yours), `post` indexes `App::activity(name)` |
 | `status: Option<&'static str>` | toast text. Every toast is a fixed string. Cleared on the next key press |
 | `should_quit` | checked by the event loop in `main.rs` |
@@ -1184,8 +1330,8 @@ struct Role         { title, company, years }
   `selected_post_mut`) go through the selected card to the post behind it,
   and everything that acts on "the selected post" uses them: `l`, `Enter`,
   `j`/`k` in the post view, posting and deleting comments, the Send picker's
-  post row and `send_post`. So all of them act on the original from a
-  repost card. With no reposts, `feed[i]` is `posts[i]`'s card, so
+  post row and `send_post`, `L` and reacting from the bar. So all of
+  them act on the original from a repost card. With no reposts, `feed[i]` is `posts[i]`'s card, so
   `post_sel` means what it did before reposts existed.
 - **Reposting** (`repost`, `r` on Home, from the feed or the post view)
   inserts `Card { post, repost: true }` at index 0 for the selected card's
@@ -1258,12 +1404,22 @@ struct Role         { title, company, years }
   matched. A filter that is empty once trimmed lists every conversation.
 - **The New message picker sits on top of `mode`** too, after the Send
   picker in `on_key`'s order (search, the Send picker, the New message
-  picker, the profile, then the mode). `n` opens it from
+  picker, the reaction bar, the profile, then the mode). `n` opens it from
   `on_messaging_key`, so only on Messaging with the list focused, never
   over a profile or from the reply box. It leaves `tab`, `mode` and every
   selection alone, so `Esc` puts back exactly what was there. No other
   overlay can be open with it: `/`, `s` and `n` are typed into it, and
   `n` into search and the reply box.
+- **The reaction bar sits on top of `mode`** too, like the Send picker.
+  `L` opens it from `on_home_key`, so only on Home, in the feed or the
+  post view, and only with a selected post (never over a profile, search,
+  a picker or a text box, which all take `L` first). It leaves `tab`,
+  `mode` and every selection alone, and while it is open `on_key` sends
+  every key but Ctrl-C to `on_reaction_key`, so nothing can change them:
+  `Esc` and `Enter` (`reaction_bar = None`) put back the feed with the
+  same card or the post view with the same comment. `Enter` calls
+  `react(focus)`, which goes through `selected_post_mut` and adds 1 only
+  when the post had no reaction. No other overlay can be open with it.
 - **Connections** are never stored either. `App::connections(filter)`
   returns the indexes into `members` of the members with `connected` set
   whose `name.to_lowercase()` contains `search_needle(filter)`, in
@@ -1304,7 +1460,7 @@ struct Role         { title, company, years }
   original's card. Then it
   toasts "Post sent". It changes nothing else: not `unread` (so the badge
   stays), the order of the conversations, `chat_sel`, `open_chat`, `reply`,
-  the post's reactions, like state or comments, or `post_sel`. Sending the
+  the post's reactions, your reaction or its comments, or `post_sel`. Sending the
   same post twice sends two messages. Messages are searched, so
   `shared a post` then finds the recipient's conversation.
 - **Switching tabs** (with `1`-`5`, `Tab` or `BackTab`) closes the post view,
@@ -1346,7 +1502,7 @@ struct Role         { title, company, years }
   profile's name and headline, age 0, and the draft with surrounding
   whitespace trimmed (what's inside is kept as typed). Then it selects the new
   comment (`PostDetail { comment: len - 1 }`), clears the draft and toasts
-  "Comment posted". It changes nothing else: not the reactions or like state,
+  "Comment posted". It changes nothing else: not the reactions or your reaction,
   `post_sel`, or another tab. Comments are searched by body, so a commented
   word makes the comment a result (but not its post), until it's deleted.
 - **Deleting a comment** (`delete_comment`, `x` in `PostDetail`) removes the
@@ -1355,7 +1511,7 @@ struct Role         { title, company, years }
   removing an invitation does on My Network: the next comment slides under
   the cursor, or the cursor moves up when the last one goes, and an empty
   list leaves it at 0. Anyone else's comment, or a post with no comments,
-  gets nothing, not even a toast. Reactions, like state, `post_sel` and the
+  gets nothing, not even a toast. Reactions, your reaction, `post_sel` and the
   other posts' comments don't change.
 - **Opening a conversation** (`open_conversation`) is shared by `Enter` on
   Messaging, a search jump, `m` and picking someone you talk to in the New
@@ -1407,7 +1563,7 @@ struct Role         { title, company, years }
 **Global:** Ctrl-C quits from any mode, including the text boxes.
 
 Everywhere except the composer, the reply box, the comment box, search, the
-Send picker and the New message picker:
+Send picker, the New message picker and the reaction bar:
 
 | Key | Action |
 |---|---|
@@ -1422,7 +1578,8 @@ Per tab:
 
 | Tab | Key | Action |
 |---|---|---|
-| Home | `l` | like / unlike the selected post, reactions ±1. Also in the post view |
+| Home | `l` | with no reaction, like the selected post (reactions +1); with any reaction, Like or another, take it away (−1), as clicking the button does on LinkedIn. So on a liked or unreacted post it likes and unlikes as it always did. Also in the post view |
+| Home | `L` | open the reaction bar for the selected post (Shift-l), from the feed or the post view (whichever comment is selected), focused on your reaction or on Like. See "Reaction bar" below |
 | Home | `Enter` | open the post view |
 | Home | `p` | open the composer (from the feed, not the post view) |
 | Home | `c` | in the post view, focus the "Add a comment" box with an empty draft. In the feed it does nothing |
@@ -1451,11 +1608,13 @@ searches this week". With no notifications left, `x`, `Enter`, `j` and `k`
 do nothing there, not even a toast. `f` does
 nothing on Home (feed and post view), My Network, Messaging, Notifications
 and a profile, not even a toast. `n` does nothing on Home (feed and post
-view), My Network, Jobs, Notifications and a profile, not even a toast. On Jobs with an empty filtered list, `s`,
+view), My Network, Jobs, Notifications and a profile, not even a toast.
+`L` does nothing on My Network, Jobs, Messaging, Notifications and a
+profile, not even a toast. On Jobs with an empty filtered list, `s`,
 `e`, `j`, `k`, `J` and `K` do nothing, not even a toast; `f` still works.
 
 **Profile:** keys go to the profile, never to the tab and mode under it, so
-`l`, `r`, `s`, `p`, `e`, `f`, `J`, `K`, `v` and `n` do nothing there.
+`l`, `L`, `r`, `s`, `p`, `e`, `f`, `J`, `K`, `v` and `n` do nothing there.
 
 | Key | Action |
 |---|---|
@@ -1478,7 +1637,7 @@ a suggestion, and you.
 `a`/`x` on a suggestion and `c` on an invitation do nothing, not even a
 toast. `s` does nothing on My Network, Messaging and Notifications. `r` does
 nothing on My Network, Jobs, Messaging and Notifications. On a repost card,
-`l`, `Enter`, `s` and, in its post view, `c` and `x` act on the original. `J` and
+`l`, `L`, `Enter`, `s` and, in its post view, `c` and `x` act on the original. `J` and
 `K` do nothing off Jobs, including in the post view. Opening Notifications by any route marks them all read.
 
 **Text boxes:** the composer, the comment box, the reply box, search, the
@@ -1502,7 +1661,7 @@ empty with the cursor at 0, and is that again whenever it is emptied.
 Outside the text boxes `←`, `→`, `Home`, `End` and `Delete` do nothing, as
 before.
 
-**Composer:** every printable key, including `q`, `j`, `k`, `J`, `K`, `l`,
+**Composer:** every printable key, including `q`, `j`, `k`, `J`, `K`, `l`, `L`,
 `1`-`5`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `v`, `m` and `n`, is typed, and the text
 edits as above. `Enter` publishes the draft as edited
 and toasts "Post published", or toasts "Write something first" and stays open
@@ -1510,7 +1669,7 @@ when the draft is empty or only whitespace. `Esc` discards the draft. `↑`,
 `↓`, `Tab` and `BackTab` do nothing.
 
 **Search:** a text box like the composer. Every printable key without Ctrl
-or Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `p`, `a`, `x`, `c`,
+or Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `L`, `p`, `a`, `x`, `c`,
 `s`, `e`, `f`, `r`, `v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (`J`/`K` on Jobs don't
 scroll, `f` doesn't filter, and `n` over Messaging opens no picker). The query edits as in "Text boxes" above; `Backspace` at the
 start, on an empty query too, does nothing (search stays open). `↓`/`↑`
@@ -1535,7 +1694,7 @@ search open with the query. `Esc` closes it and discards the query. `Tab`,
 nothing (Ctrl-C still quits).
 
 **Comment box:** a text box like search. Every printable key without Ctrl or
-Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `c`, `x`, `p`, `f`, `r`,
+Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `L`, `c`, `x`, `p`, `f`, `r`,
 `v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (no quit, comment move, like, delete,
 repost, composer, search or tab switch). The draft edits as in "Text boxes"
 above, and `←`/`→` move the cursor, not the selected comment; `Backspace` at
@@ -1548,7 +1707,7 @@ selected. `Tab`, `BackTab`, `↑`/`↓` and every Ctrl- or Alt-modified key do
 nothing (Ctrl-C still quits).
 
 **Send picker:** a text box like search. Every printable key without Ctrl
-or Alt is typed into the filter, including `q`, `j`, `k`, `J`, `K`, `l`, `c`,
+or Alt is typed into the filter, including `q`, `j`, `k`, `J`, `K`, `l`, `L`, `c`,
 `x`, `p`, `s`, `f`, `r`, `v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (no
 quit, tab switch, move, like, comment box, delete, repost, composer or search). The filter edits as in
 "Text boxes" above; `Backspace` at the start, on an empty filter too, does
@@ -1563,7 +1722,7 @@ the arrows included, do nothing (Ctrl-C still quits).
 
 **New message picker:** a text box like the Send picker. Every printable
 key without Ctrl or Alt is typed into the filter, including `q`, `j`, `k`,
-`J`, `K`, `l`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `p`, `v`, `m`, `n`, `/` and
+`J`, `K`, `l`, `L`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `p`, `v`, `m`, `n`, `/` and
 `1`-`5`, and does nothing else (no quit, tab switch, move, profile, search
 or second picker). The filter edits as in "Text boxes" above; `Backspace`
 at the start, on an empty filter too, does nothing (the picker stays open).
@@ -1578,7 +1737,7 @@ closes it, discards the filter and changes nothing else. `Tab`, `BackTab`
 and every Ctrl- or Alt-modified key, the arrows included, do nothing
 (Ctrl-C still quits).
 
-**Reply box:** printable keys, `J`, `K`, `f`, `r`, `v`, `m` and `n` included, are typed the same way, and the
+**Reply box:** printable keys, `J`, `K`, `L`, `f`, `r`, `v`, `m` and `n` included, are typed the same way, and the
 reply edits as in "Text boxes" above. `Enter` appends the reply as edited
 (trimmed) to the thread as yours, clears the box and keeps focus; in an
 empty thread the first one creates the conversation at the top of the list
@@ -1586,6 +1745,23 @@ and opens it (see "Messaging"). An empty or whitespace-only reply does
 nothing. `Esc` discards the text and returns focus to the list; in an empty
 thread it discards the thread too, and the thread open before shows again.
 `↑`, `↓`, `Tab` and `BackTab` do nothing.
+
+**Reaction bar:** open over the selected post's action row, it takes every
+key but Ctrl-C (`on_reaction_key`), like the pickers, and changes only
+which reaction is focused until `Enter`:
+
+| Key | Action |
+|---|---|
+| `←` / `→` | move the focus one name, stopping at Like and Funny. Shift is fine. A narrow bar follows the focus (see "Reaction bar" under "Home") |
+| `Enter` | react with the focused reaction and close the bar. From none, the post gets it and its reactions go up by 1; from another reaction it switches and the count stays; on the one you have nothing changes. No toast in any case, as with `l` |
+| `Esc` | close the bar and change nothing. It doesn't close the post view |
+
+Every other key does nothing, including `q`, `j`/`k`, `↑`/`↓`, `l`, `L`,
+`1`-`5`, `Tab`/`Shift-Tab`, `/`, `c`, `x`, `r`, `s`, `v`, `p`, `Home`,
+`End`, `Backspace` and `Delete`, and so does every Ctrl- or Alt-modified
+key, the arrows, `Enter` and `Esc` included. Ctrl-C still quits. The
+feed selection, the selected comment and the mode are the same after the
+bar closes as before it opened.
 
 ## Files
 
@@ -1648,9 +1824,9 @@ normal screen. The injected panic was then removed.
 
 ## Testing
 
-253 unit tests, run with `cargo test` (about 25 s):
+277 unit tests, run with `cargo test` (about 25 s):
 
-- **`app.rs`** (140), on the seed data:
+- **`app.rs`** (150), on the seed data:
   - Like adds 1 to reactions and a second press restores the count.
   - The post view opens on Enter, `j`/`k` walk its comments, and Esc returns
     to the same post. Switching tabs closes it.
@@ -1707,7 +1883,7 @@ normal screen. The injected panic was then removed.
     Backspace on an empty draft keeps focus. Ctrl-C quits.
   - Posting on Maren Holt's post: a fourth comment, last, by Jordan Vale with
     your headline, age 0 and the trimmed body (inner double space kept),
-    selected, with "Comment posted". Reactions, like state, `post_sel`, the
+    selected, with "Comment posted". Reactions, your reaction, `post_sel`, the
     other tabs and the other posts' comments are unchanged, and `/` then Esc
     keeps the new comment selected. Empty and whitespace-only drafts toast
     "Write something first" and keep focus and the draft.
@@ -1717,7 +1893,7 @@ normal screen. The injected panic was then removed.
   - Deleting: with three comments of yours after Maren Holt's three, `x` on
     the middle one leaves the third under the cursor, `x` on the last moves
     the cursor up, each with "Comment deleted", until only the seed is left.
-    Then `x` on a seed comment does nothing. Reactions, like states,
+    Then `x` on a seed comment does nothing. Reactions, your reactions,
     `post_sel` and the other posts' comments are unchanged. Deleting the only
     comment on Lucia Brandt's post empties it with the selection at 0, and a
     second `x` toasts nothing.
@@ -1751,7 +1927,7 @@ normal screen. The injected panic was then removed.
     conversation and no other, with "Post sent". The tab, mode (second
     comment selected), every selection, `open_chat`, the reply draft, the
     conversations' order and `unread` flags, the badge (2), and every post's
-    reactions, like state and comments are unchanged. A second send adds a
+    reactions, your reaction and comments are unchanged. A second send adds a
     second message, and `Shared a post` finds Felix's conversation once,
     showing the newer of the two. Sending from the feed returns to the feed
     with the same post.
@@ -1817,7 +1993,7 @@ normal screen. The injected panic was then removed.
     third comment selected: the same comment stays selected, `k` carries on
     from it, and Esc lands on her own card.
   - `r` on My Network, Jobs, Messaging and Notifications changes nothing:
-    the snapshot, the feed, every post's reactions, like state and comments,
+    the snapshot, the feed, every post's reactions, your reaction and comments,
     jobs, invitations and connections, and no toast.
   - A second `r` on the original, on the repost and in the repost's post
     view each toast "Already reposted" and change nothing else, leaving one
@@ -1850,7 +2026,7 @@ normal screen. The injected panic was then removed.
     build several), after publishing in
     `reposts_keep_their_original_when_cards_go_in_above`, and in the id test.
   - Profiles, with `world` (the snapshot plus the feed, every post's
-    reactions, like state and comments, jobs, invitations, suggestions,
+    reactions, your reaction and comments, jobs, invitations, suggestions,
     connections, conversations and the three drafts) as the "nothing else
     changed" check:
     - Every entry point: `v` on the feed (Maren Holt, then Tobias
@@ -2104,7 +2280,43 @@ normal screen. The injected panic was then removed.
       (which stays open), deletes your comment in the post view, and does
       nothing in the feed, with the five notifications untouched each
       time.
-- **`ui.rs`** (113), rendering into a `TestBackend`:
+  - Reactions, with `world` as the "nothing else changed" check and `L`
+    sent with Shift as a terminal sends it:
+    - `L` then `Enter` on Tobias Ferreira-Lund's unreacted post: the bar
+      opens on Like changing nothing, then Like, 1,205 reactions, the bar
+      closed, no toast, and `world` equal to `l` on the same post.
+    - Like to Celebrate (343, unchanged), then Celebrate to Funny (343),
+      the tab, mode and `post_sel` unchanged and every other post
+      untouched. `Enter` on the Celebrate you already have changes
+      nothing.
+    - `l` on a Celebrate post takes it away (342, `None`), and the next
+      `l` likes (343); in the post view `l` takes Insightful away and the
+      comment stays selected.
+    - `Esc` after moving the focus changes nothing, in the post view with
+      the third comment selected (still open, the same comment) and in the
+      feed (the same card). `Enter` from the post view keeps the comment.
+    - The bar opens on Like with no reaction and on each of the six when it
+      is yours; `←` at Like and ten `→` stop at both ends, stepping
+      through `Reaction::ALL` in order; Shift-`←` moves; after `l` it
+      opens on Like again.
+    - Through a repost card: Love on Maren Holt's original (343), the
+      selection still on the repost, nine posts, `assert_feed_matches_posts`;
+      her own card then opens on Love and switches to Insightful; the
+      repost's post view switches to Support, and `l` there takes it away.
+    - With the bar open from the feed, a repost card and the post view
+      (third comment), `q12345jklLpcxrsvn/fJKae m`, Shift-`L`, `Tab`,
+      `BackTab`, `↓`, `↑`, `Home`, `End`, `Backspace`, `Delete` and
+      Ctrl/Alt `←`, `→`, `Enter`, `Esc`, `q` and `l` each leave the focus,
+      `world` and the toast alone, quit nothing and open nothing. Ctrl-C
+      quits.
+    - `L` (plain and with Shift) changes nothing and toasts nothing on My
+      Network, Jobs (also scrolled), Messaging (also after closing a
+      thread), Notifications, profiles from the feed, the post view and My
+      Network, and your own. It is typed (`LL`) in the composer, the
+      comment box, the reply box, search over the feed and the post view,
+      the Send picker from both, and the New message picker, with no bar
+      and no reaction.
+- **`ui.rs`** (127), rendering into a `TestBackend`:
   - The helpers `age`, `thousands`, `count`, `wrap`, `hard_wrap`,
     `truncate` and `first_visible`, plus `width_of`, `head` and `tail`
     (`around_cursor` and `wrap_with_cursor` under "Cursor rendering"). The
@@ -2221,8 +2433,8 @@ normal screen. The injected panic was then removed.
     Notifications footers for a profile target (the seed's, now the base
     one), a message target, no target, a single notification (Casey's) and
     none. The post view footer reads exactly
-    `j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit`
-    (80 columns with the padding) and the
+    `j/k comments  l like  L react  r repost  s send  v profile  esc back  q quit`
+    (78 columns with the padding) and the
     comment box's `type write  backspace delete  enter post  esc cancel`.
     Those hints and every comment box label are single width.
   - Comment box states, at 120×30, 80×24 and 60×20: `Press c to comment`
@@ -2392,7 +2604,7 @@ normal screen. The injected panic was then removed.
   - The footers read exactly as listed under "Layout" for Home, the post
     view, My Network and Messaging, and for profiles of an invitation, a
     suggestion (connect and withdraw), Maren Holt and you, at 80×24. Home
-    is 75 columns, the post view and My Network exactly 80. The hints and
+    is 76 columns, the post view 78 and My Network exactly 80. The hints and
     every profile label are single width, and so is every member string in
     the seed check.
   - Profile footers, exhaustively: for an invitation, a suggestion (connect
@@ -2405,7 +2617,7 @@ normal screen. The injected panic was then removed.
     `j/k posts` only at 2 and `enter open` from 1. None is wider than 71,
     and an invitation with two posts is exactly 71.
   - The post view footer: on Maren Holt's post, `r repost` with a seed
-    comment selected, `x delete` in its place (80 columns) once your comment
+    comment selected, `x delete` in its place (78 columns) once your comment
     is posted and selected, `r repost` again after `k` and after deleting it.
     On Lucia Brandt's post, no `j/k comments` with no comments or only your
     one, and `x delete` for yours, in the original's post view and in the
@@ -2574,6 +2786,90 @@ normal screen. The injected panic was then removed.
     - The seed, after a delete, one left and none, at every size from 1×1
       to 90×30: the card has every row starting and ending with its border
       at exactly its width.
+
+  - Reactions:
+    - The action row at 120×30, in the feed and the post view, for no
+      reaction and each of the six: `Like` gray and regular, `Liked` bold
+      light blue, `Celebrate` bold green, `Support` bold magenta, `Love`
+      bold red, `Insightful` bold yellow, `Funny` bold cyan, then
+      `  Comment  ` gray as before, and `342` or `343 reactions ·
+      3 comments`; no `Liked` unless it's Like.
+    - Like, Celebrate, Funny and `l` in turn: `Liked`, `Celebrate`,
+      `Funny`, then `Like`, each label replacing the last, the count 343
+      until `l` brings back 342.
+    - Love through Maren Holt's repost card shows
+      `Love  Comment  Reposted  Send` in bold red on both cards (rows 14
+      and 23) with `343 reactions · 3 comments` twice; Funny through her
+      own card shows on both too.
+    - The bar at 120×30 and 80×24 on her card: row 13 is the whole bar
+      padded to the border, `Like` white on
+      blue and bold with no blue cell after it, the other names gray and
+      regular; every other row but the footer is the same cell for cell
+      as with the bar closed, so no card changed height; the footer reads
+      `←/→ choose  enter react  esc cancel`.
+    - Over Celebrate, focused there it is white on blue; with the focus on
+      Funny the row is unchanged in text, `Celebrate` bold green, `Funny`
+      white on blue, `Like` gray. With Like yours and not focused it is
+      bold light blue. `Esc` brings back `Liked`, `Enter` on Celebrate
+      `Celebrate`.
+    - In the post view (second comment), on a repost card and in the
+      repost's post view, at 120×30 and 80×24: exactly one row besides the
+      footer changes, from `Like  Comment  Repost…` to the bar, and the
+      border cells on it don't.
+    - `reaction_bar_line`: the examples above exactly (at 36 on Like, on
+      Funny and on Insightful; at 26 on Insightful
+      `…  Love  Insightful  Funny`, 26 wide, and at 25
+      `…  Love  Insightful  …`), the whole bar at 52 and 49, `Insightful`
+      alone at 12 and `Insig…` at 6, `…` at 1 and nothing at 0. On
+      screen: `│ Like  Celebrate  Support  Love  …    │`, and
+      `│ …  Support  Love  Insightful  Funny  │` on Funny and on
+      Insightful, at 40×24, `│ …  Love  Insightful  Funny │` at 30×24 and
+      `│ Like  Celebrate  Support  Love  Insightful  …  │` at 50×24. For
+      every focus, every reaction of yours and every width from 0 to 60:
+      never wider than the width, single width, the whole bar from 49,
+      otherwise whole names in order holding the focus with a `…` exactly
+      on each side that hides names, starting as early as the focus
+      allows and taking one more name on the right only when it wouldn't
+      fit, or the focused name alone (cut only when too wide).
+    - Every Home state in `every_state` fits 80 columns with the bar
+      closed and, where `L` opens it (the feed, reposts and post views),
+      open; the feed's and post view's sets say `l like  L react`; the bar
+      stays closed under search, the Send picker, a profile and the text
+      boxes. Exactly: Home (76), the post view (78) and with your comment
+      (78), and the bar's (37), all single width, and so is every reaction
+      name and label.
+    - `L` changes the screen in the feed and the post view, and each key
+      the bar's footer names (`←/→` by either arrow, `enter`, `esc`)
+      changes its cells.
+    - Four feed states (the bar on Like, on Funny over Celebrate, on a
+      repost card, and over a wide published post) at every size from 1×1
+      to 140×40, each drawn with the bar closed and open: no panic, and
+      the two frames differ, footer aside, on at most one row and only
+      inside the feed card's border and padding.
+    - Maren Holt's post view at 80×24 with her third comment selected: the
+      action row is off screen, and with the bar open it is the top row
+      inside the card, `Like` on blue, with the bar's footer and the same
+      comment selected. After `→` and `Esc` the screen is the one from
+      before `L`, cell for cell. On her liked post, `→` and `Enter`
+      (Celebrate) leave the screen as it was but for the action row's
+      label, at 80×24 (where it is off screen, so nothing changes),
+      120×30 and 120×40 (where `Liked` becomes `Celebrate`).
+    - Short post views: at 80×12 the bar is the top row and the comment
+      box stays; at 80×9, where the card's inside is the box's 3 rows,
+      the box gives way and the bar shows, and `Esc` brings the box back
+      exactly; a 60-word post with no comments at 40×12 scrolls down to
+      the bar.
+    - Six post views (the third comment, the first with the focus on Funny,
+      a repost's, Lucia Brandt's with no comments, a long post and a wide
+      one) at every size from 1×1 to 140×40, each drawn closed, open and
+      after `→` and `Esc`, one terminal each: no panic, after `Esc` the
+      frame equals the closed one, the open frame differs only inside the
+      Post card and the footer, and whenever the card has a row inside
+      and the bar has a column, one of its rows starts with the bar.
+    - The full 80×24 card from "Reaction bar" above, row for row, with
+      `Love` bold red and `Insightful` white on blue; Tobias
+      Ferreira-Lund's card starting where it always does; and the 120×30
+      row.
 
 These were checked by breaking the code on purpose and restoring it:
 case-sensitive matching fails 8 tests (including the `BRIGHT` one), taking
@@ -2898,6 +3194,62 @@ deleting the rest showed `No notifications` under the title and
 `5`, `jj` and `Enter` showed Ines Okonkwo's profile with
 `enter open  m message  esc back  1-5 tabs  q quit`, `Esc` the list with
 her row selected and all three `●`, and `k` and `Enter` your own profile.
+
+For reactions, each break was caught and then restored. Reserving room
+for a `…` after Funny when extending the narrow bar (so 26 columns on
+Insightful reads `…  Love  Insightful  …`) fails
+`a_narrow_bar_shows_whole_names_around_the_focus`; not scrolling the post
+view to the open bar fails 3 (`the_post_view_scrolls_to_an_open_bar_and_back`,
+`a_short_post_view_still_shows_the_bar` and
+`the_post_view_shows_an_open_bar_at_every_size`); scrolling only up to it,
+never down, and keeping the comment box on a 3-row inside each fail the
+last two;
+counting you again when you switch reactions fails 6, including
+`enter_switches_your_reaction_without_counting_you_twice` and
+`switching_reactions_changes_the_label_but_not_the_count`; letting `l`
+take away only Like fails 3, including `l_removes_any_reaction`; letting
+the bar pass unbound keys to the feed, or ignoring Ctrl and Alt there,
+fails `the_bar_swallows_every_other_key`; drawing the bar as an extra row
+under the action row fails 6, including
+`the_reaction_bar_replaces_the_selected_cards_action_row` and
+`the_reaction_bar_stays_inside_its_card_at_every_size`; padding the
+focused name like ` Message ` fails 5; and opening the bar on Like
+whatever your reaction fails 4, including
+`the_bar_opens_on_your_reaction_and_stops_at_both_ends`.
+
+Existing tests changed with reactions, and only for that: every test that
+read `Post::liked` reads `reaction` instead (`assert!(p.liked)` became
+`Some(Reaction::Like)`, `!p.liked` `None`, and the `(reactions, liked)`
+tuples in `untouched`, `unsent`, `unreposted` and `world` hold
+`Option<Reaction>`; `unreposted`'s return type got a `PostStates` alias
+for clippy), and the four footer tests that spell out the Home and post
+view sets (`comment_hints_and_labels`, `send_hints_and_labels`,
+`profile_hints_and_labels` and
+`the_post_view_footer_names_x_delete_only_for_your_comment`) read
+`L react` where `p post` and `c comment` were, with Home at 76 columns and
+the post view at 78 instead of 75 and 80.
+
+After reactions, the binary was run in an 80×24 private tmux session
+(`tmux -L wreact`): `j`, `l`, `L` and `→` three times gave the capture in
+"Reaction bar" under "Home", `Enter` `Love  Comment  Repost  Send` with
+1,205 reactions, and at 40×24 `L` and five `→`
+`│ …  Support  Love  Insightful  Funny  │`, which `Esc` put back to
+`Love  Comment  Repost  Send`. Back at 80×24, `Enter`, `j`, `L` and `←` in
+the post view showed the bar's footer over the comments, and `Esc` left
+the post view open with its footer. After `Esc` and `q`, `stty -a` matched
+its output from before launch, `#{alternate_on}` was 0 and
+`#{cursor_flag}` 1. A 120×30 session (`tmux -L wreact2`) gave the
+"Layout" capture again, identical but for the footer. After the post view
+learned to scroll to the bar and the narrow bar to extend as far as
+fits, an 80×24 session (`tmux -L wreact4`) gave the feed with the bar
+open, Maren Holt's post view after `Enter`, `j`, `j` and `L` (the second
+capture in "Reaction bar"; `Esc` gave back the screen from before `L`
+exactly), at 40×24 `│ Like  Celebrate  Support  Love  …    │` and
+`│ …  Support  Love  Insightful  Funny  │`, at 30×24
+`│ …  Love  Insightful  Funny │`, and the first capture in "Reaction bar"
+again, unchanged. At 80×12 the feed's bar was cut off with Maren Holt's
+card. After `q`, `stty -a` differed only in rows and columns,
+`#{alternate_on}` was 0 and `#{cursor_flag}` 1.
 
 ## Ideas
 

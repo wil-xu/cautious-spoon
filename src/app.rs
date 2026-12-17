@@ -14,6 +14,7 @@ use crate::data::Person;
 use crate::data::Post;
 use crate::data::PostId;
 use crate::data::Profile;
+use crate::data::Reaction;
 use crate::data::Suggestion;
 use crate::data::Target;
 use crate::data::Workplace;
@@ -449,6 +450,9 @@ pub(crate) struct App {
     /// `Some` while the New message picker is open. Takes every key but
     /// Ctrl-C.
     pub new_message: Option<NewMessagePicker>,
+    /// `Some` while the reaction bar is open over the selected post's action
+    /// row, holding the focused reaction. Takes every key but Ctrl-C.
+    pub reaction_bar: Option<Reaction>,
     /// `Some` while a profile page is open over the current tab and mode.
     pub profile_page: Option<ProfilePage>,
     pub status: Option<&'static str>,
@@ -494,6 +498,7 @@ impl App {
             search: None,
             send: None,
             new_message: None,
+            reaction_bar: None,
             profile_page: None,
             status: None,
             should_quit: false,
@@ -841,6 +846,10 @@ impl App {
             self.on_new_message_key(key);
             return;
         }
+        if let Some(focus) = self.reaction_bar {
+            self.on_reaction_key(key, focus);
+            return;
+        }
         if self.profile_page.is_some() {
             self.on_profile_key(key.code);
             return;
@@ -1004,14 +1013,21 @@ impl App {
             KeyCode::Char('s') if self.selected_post().is_some() => {
                 self.send = Some(SendPicker::default());
             }
+            // With no reaction, Like; with any reaction, none, as clicking
+            // the button does on LinkedIn.
             KeyCode::Char('l') => {
                 if let Some(post) = self.selected_post_mut() {
-                    post.liked = !post.liked;
-                    if post.liked {
-                        post.reactions += 1;
-                    } else {
+                    if post.reaction.take().is_some() {
                         post.reactions -= 1;
+                    } else {
+                        post.reaction = Some(Reaction::Like);
+                        post.reactions += 1;
                     }
+                }
+            }
+            KeyCode::Char('L') => {
+                if let Some(post) = self.selected_post() {
+                    self.reaction_bar = Some(post.reaction.unwrap_or(Reaction::Like));
                 }
             }
             KeyCode::Enter if self.mode == Mode::Browse && self.selected_post().is_some() => {
@@ -1036,6 +1052,45 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Keys in the reaction bar, which is open over the selected post with
+    /// `focus` focused. `←`/`→` move the focus, stopping at both ends,
+    /// `Enter` reacts and closes it, `Esc` closes it. Every other key, and
+    /// every Ctrl- or Alt-modified one, does nothing. `mode` and every
+    /// selection are left alone, so closing it puts back the feed or the
+    /// post view exactly as it was.
+    fn on_reaction_key(&mut self, key: KeyEvent, focus: Reaction) {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return;
+        }
+        let i = focus.index();
+        match key.code {
+            KeyCode::Left => self.reaction_bar = Some(Reaction::ALL[i.saturating_sub(1)]),
+            KeyCode::Right => {
+                self.reaction_bar = Some(Reaction::ALL[(i + 1).min(Reaction::ALL.len() - 1)]);
+            }
+            KeyCode::Enter => {
+                self.reaction_bar = None;
+                self.react(focus);
+            }
+            KeyCode::Esc => self.reaction_bar = None,
+            _ => {}
+        }
+    }
+
+    /// Makes `reaction` yours on the selected post. From none it counts you
+    /// (+1); from another reaction it only switches, since you were counted
+    /// already. No toast, as with `l`.
+    fn react(&mut self, reaction: Reaction) {
+        if let Some(post) = self.selected_post_mut()
+            && post.reaction.replace(reaction).is_none()
+        {
+            post.reactions += 1;
         }
     }
 
@@ -1189,7 +1244,7 @@ impl App {
                 body: body.to_owned(),
                 reactions: 0,
                 comments: Vec::new(),
-                liked: false,
+                reaction: None,
             },
         );
         self.feed.insert(
@@ -1578,7 +1633,7 @@ mod tests {
         assert_eq!(snapshot(&app), before, "1, 5, j and k are typed");
         assert_eq!(app.mode, Mode::CommentBox { comment: 1 });
         assert_eq!(app.posts[0].reactions, reactions, "l is typed, not a like");
-        assert!(!app.posts[0].liked);
+        assert_eq!(app.posts[0].reaction, None);
         assert!(app.search.is_none(), "/ is typed, not search");
         assert!(app.draft.is_empty(), "p is typed, not the composer");
         assert_eq!(app.posts[0].comments.len(), comments);
@@ -1665,7 +1720,7 @@ mod tests {
 
         // Nothing else moved.
         assert_eq!(post.reactions, reactions);
-        assert!(!post.liked);
+        assert_eq!(post.reaction, None);
         assert_eq!(app.post_sel, 0);
         let (tab, _, sels, open_chat, new) = snapshot(&app);
         assert_eq!(
@@ -1685,8 +1740,12 @@ mod tests {
 
     /// Everything deleting a comment must leave alone: every post's
     /// reactions and like state, and `post_sel`.
-    fn untouched(app: &App) -> (Vec<(u32, bool)>, usize) {
-        let posts = app.posts.iter().map(|p| (p.reactions, p.liked)).collect();
+    fn untouched(app: &App) -> (Vec<(u32, Option<Reaction>)>, usize) {
+        let posts = app
+            .posts
+            .iter()
+            .map(|p| (p.reactions, p.reaction))
+            .collect();
         (posts, app.post_sel)
     }
 
@@ -1885,11 +1944,11 @@ mod tests {
         let before = app.posts[1].reactions;
 
         press(&mut app, KeyCode::Char('l'));
-        assert!(app.posts[1].liked);
+        assert_eq!(app.posts[1].reaction, Some(Reaction::Like));
         assert_eq!(app.posts[1].reactions, before + 1);
 
         press(&mut app, KeyCode::Char('l'));
-        assert!(!app.posts[1].liked);
+        assert_eq!(app.posts[1].reaction, None);
         assert_eq!(app.posts[1].reactions, before);
     }
 
@@ -1932,7 +1991,7 @@ mod tests {
         assert_eq!(app.tab, Tab::Home, "1 is typed, not a tab switch");
         assert_eq!(app.post_sel, 0, "j is typed, not a move");
         assert_eq!(app.posts[0].reactions, reactions, "l is typed, not a like");
-        assert!(!app.posts[0].liked);
+        assert_eq!(app.posts[0].reaction, None);
 
         press(&mut app, KeyCode::Backspace);
         assert_eq!(app.draft.text(), "q1jl axcs");
@@ -2619,7 +2678,7 @@ mod tests {
         Vec<(&'static str, bool)>,
         usize,
         TextField,
-        Vec<(u32, bool, Vec<String>)>,
+        Vec<(u32, Option<Reaction>, Vec<String>)>,
     );
 
     fn unsent(app: &App) -> Unsent {
@@ -2634,7 +2693,7 @@ mod tests {
                 .iter()
                 .map(|p| {
                     let comments = p.comments.iter().map(|c| c.body.clone()).collect();
-                    (p.reactions, p.liked, comments)
+                    (p.reactions, p.reaction, comments)
                 })
                 .collect(),
         )
@@ -3685,14 +3744,17 @@ mod tests {
             .collect()
     }
 
+    /// Each post's reactions, your reaction and its comment count.
+    type PostStates = Vec<(u32, Option<Reaction>, usize)>;
+
     /// Everything that `r` must leave alone when it does nothing.
-    fn unreposted(app: &App) -> (Snapshot, Vec<Card>, Vec<(u32, bool, usize)>) {
+    fn unreposted(app: &App) -> (Snapshot, Vec<Card>, PostStates) {
         (
             snapshot(app),
             app.feed.clone(),
             app.posts
                 .iter()
-                .map(|p| (p.reactions, p.liked, p.comments.len()))
+                .map(|p| (p.reactions, p.reaction, p.comments.len()))
                 .collect(),
         )
     }
@@ -3882,11 +3944,14 @@ mod tests {
         assert!(app.feed[app.post_sel].repost);
 
         press(&mut app, KeyCode::Char('l'));
-        assert_eq!((app.posts[0].reactions, app.posts[0].liked), (343, true));
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Like))
+        );
         // Unliking from the original undoes it.
         press(&mut app, KeyCode::Char('j'));
         press(&mut app, KeyCode::Char('l'));
-        assert_eq!((app.posts[0].reactions, app.posts[0].liked), (342, false));
+        assert_eq!((app.posts[0].reactions, app.posts[0].reaction), (342, None));
         press(&mut app, KeyCode::Char('l'));
         press(&mut app, KeyCode::Char('k'));
 
@@ -3924,7 +3989,10 @@ mod tests {
         assert_eq!(app.posts[0].comments.len(), 3);
         assert_eq!(app.mode, Mode::PostDetail { comment: 2 });
         // Nothing else moved: still one repost, still liked.
-        assert_eq!((app.posts[0].reactions, app.posts[0].liked), (343, true));
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Like))
+        );
         assert_eq!(&feed_authors(&app)[..2], ["+Maren Holt", "Maren Holt"]);
         assert_eq!(
             app.posts
@@ -4140,7 +4208,7 @@ mod tests {
     type World = (
         Snapshot,
         Vec<Card>,
-        Vec<(u32, bool, usize)>,
+        Vec<(u32, Option<Reaction>, usize)>,
         Vec<(bool, bool)>,
         Vec<&'static str>,
         Vec<bool>,
@@ -4155,7 +4223,7 @@ mod tests {
             app.feed.clone(),
             app.posts
                 .iter()
-                .map(|p| (p.reactions, p.liked, p.comments.len()))
+                .map(|p| (p.reactions, p.reaction, p.comments.len()))
                 .collect(),
             app.jobs.iter().map(|j| (j.saved, j.applied)).collect(),
             app.invitations.iter().map(|p| p.name).collect(),
@@ -6987,5 +7055,441 @@ mod tests {
         press(&mut app, KeyCode::Char('x'));
         assert_eq!(app.status, None);
         assert_eq!(app.notifications.len(), 5);
+    }
+
+    // ------------------------------------------------------------ Reactions
+
+    /// `L` as a terminal sends it, with Shift held.
+    fn shift_l(app: &mut App) {
+        app.on_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
+    }
+
+    /// Opens the reaction bar, moves the focus to `reaction` and reacts.
+    fn react_with(app: &mut App, reaction: Reaction) {
+        shift_l(app);
+        while app
+            .reaction_bar
+            .is_some_and(|f| f.index() > reaction.index())
+        {
+            press(app, KeyCode::Left);
+        }
+        while app
+            .reaction_bar
+            .is_some_and(|f| f.index() < reaction.index())
+        {
+            press(app, KeyCode::Right);
+        }
+        assert_eq!(app.reaction_bar, Some(reaction));
+        press(app, KeyCode::Enter);
+        assert_eq!(app.reaction_bar, None, "Enter closes the bar");
+    }
+
+    #[test]
+    fn shift_l_then_enter_likes_the_post_as_l_does() {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('j'));
+        let mut by_l = App::new();
+        press(&mut by_l, KeyCode::Char('j'));
+        assert_eq!(app.posts[1].reaction, None);
+
+        shift_l(&mut app);
+        assert_eq!(app.reaction_bar, Some(Reaction::Like), "Like with none yet");
+        assert_eq!(world(&app), world(&by_l), "opening it changes nothing");
+        press(&mut app, KeyCode::Enter);
+        press(&mut by_l, KeyCode::Char('l'));
+
+        assert_eq!(app.posts[1].reaction, Some(Reaction::Like));
+        assert_eq!(app.posts[1].reactions, 1205);
+        assert_eq!(app.reaction_bar, None);
+        assert_eq!(app.status, None, "no toast, as with l");
+        assert_eq!(world(&app), world(&by_l));
+    }
+
+    #[test]
+    fn enter_switches_your_reaction_without_counting_you_twice() {
+        let mut app = App::new();
+        react_with(&mut app, Reaction::Like);
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Like))
+        );
+
+        shift_l(&mut app);
+        assert_eq!(app.reaction_bar, Some(Reaction::Like));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.reaction_bar, Some(Reaction::Celebrate));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Celebrate))
+        );
+        assert_eq!(app.status, None);
+
+        react_with(&mut app, Reaction::Funny);
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Funny))
+        );
+        assert_eq!(
+            (app.tab, app.mode, app.post_sel),
+            (Tab::Home, Mode::Browse, 0)
+        );
+        // Every other post is untouched.
+        for (i, p) in app.posts.iter().enumerate().skip(1) {
+            assert_eq!(p.reaction, None, "post {i}");
+            assert_eq!(p.reactions, data::posts()[i].reactions, "post {i}");
+        }
+    }
+
+    #[test]
+    fn enter_on_the_reaction_you_have_changes_nothing() {
+        let mut app = App::new();
+        react_with(&mut app, Reaction::Celebrate);
+        let before = world(&app);
+        react_with(&mut app, Reaction::Celebrate);
+        assert_eq!(world(&app), before);
+        assert_eq!(app.posts[0].reaction, Some(Reaction::Celebrate));
+        assert_eq!(app.posts[0].reactions, 343);
+        assert_eq!(app.status, None);
+    }
+
+    #[test]
+    fn l_removes_any_reaction() {
+        let mut app = App::new();
+        react_with(&mut app, Reaction::Celebrate);
+        assert_eq!(app.posts[0].reactions, 343);
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (342, None),
+            "l takes Celebrate away, as clicking the button does"
+        );
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Like)),
+            "and with none it likes, as before"
+        );
+        // In the post view too.
+        press(&mut app, KeyCode::Enter);
+        react_with(&mut app, Reaction::Insightful);
+        assert_eq!(app.posts[0].reactions, 343);
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!((app.posts[0].reactions, app.posts[0].reaction), (342, None));
+        assert_eq!(app.mode, Mode::PostDetail { comment: 0 });
+    }
+
+    #[test]
+    fn esc_closes_the_bar_and_leaves_the_post_view_open() {
+        let mut app = maren_post_view();
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.mode, Mode::PostDetail { comment: 2 });
+        let before = world(&app);
+
+        shift_l(&mut app);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.reaction_bar, Some(Reaction::Support));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.reaction_bar, None);
+        assert_eq!(app.mode, Mode::PostDetail { comment: 2 }, "still open");
+        assert_eq!(world(&app), before, "nothing changed");
+        assert_eq!(app.status, None);
+
+        // From the feed it goes back to the same card.
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        let before = world(&app);
+        shift_l(&mut app);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(world(&app), before);
+        assert_eq!((app.mode, app.post_sel), (Mode::Browse, 2));
+
+        // Enter from the post view keeps the comment too.
+        let mut app = maren_post_view();
+        press(&mut app, KeyCode::Char('j'));
+        react_with(&mut app, Reaction::Love);
+        assert_eq!(app.mode, Mode::PostDetail { comment: 1 });
+        assert_eq!(app.post_sel, 0);
+        assert_eq!(app.posts[0].reaction, Some(Reaction::Love));
+    }
+
+    #[test]
+    fn the_bar_opens_on_your_reaction_and_stops_at_both_ends() {
+        let mut app = App::new();
+        shift_l(&mut app);
+        assert_eq!(app.reaction_bar, Some(Reaction::Like));
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.reaction_bar, Some(Reaction::Like), "stops at Like");
+        let mut seen = vec![Reaction::Like];
+        for _ in 0..10 {
+            press(&mut app, KeyCode::Right);
+            if let Some(f) = app.reaction_bar
+                && seen.last() != Some(&f)
+            {
+                seen.push(f);
+            }
+        }
+        assert_eq!(seen, Reaction::ALL, "one name at a time, in order");
+        assert_eq!(app.reaction_bar, Some(Reaction::Funny), "stops at Funny");
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.reaction_bar, Some(Reaction::Insightful));
+        // Shift is fine, as in a text box.
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert_eq!(app.reaction_bar, Some(Reaction::Love));
+        press(&mut app, KeyCode::Esc);
+
+        for reaction in Reaction::ALL {
+            react_with(&mut app, reaction);
+            shift_l(&mut app);
+            assert_eq!(app.reaction_bar, Some(reaction), "opens on yours");
+            press(&mut app, KeyCode::Esc);
+        }
+        // l takes it away, and the bar opens on Like again.
+        press(&mut app, KeyCode::Char('l'));
+        shift_l(&mut app);
+        assert_eq!(app.reaction_bar, Some(Reaction::Like));
+    }
+
+    #[test]
+    fn a_reaction_through_a_repost_card_changes_the_original() {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('r'));
+        select_card(&mut app, "Maren Holt", true);
+        assert!(app.feed[app.post_sel].repost);
+
+        react_with(&mut app, Reaction::Love);
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Love))
+        );
+        assert_eq!(app.post_sel, 0, "still on the repost card");
+        assert_eq!(app.posts.len(), 9);
+        assert_feed_matches_posts(&app);
+
+        // The original's own card opens on Love and switches the same post.
+        select_card(&mut app, "Maren Holt", false);
+        shift_l(&mut app);
+        assert_eq!(app.reaction_bar, Some(Reaction::Love));
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Insightful))
+        );
+        // And from the repost's post view.
+        select_card(&mut app, "Maren Holt", true);
+        press(&mut app, KeyCode::Enter);
+        react_with(&mut app, Reaction::Support);
+        assert_eq!(
+            (app.posts[0].reactions, app.posts[0].reaction),
+            (343, Some(Reaction::Support))
+        );
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!((app.posts[0].reactions, app.posts[0].reaction), (342, None));
+    }
+
+    #[test]
+    fn the_bar_swallows_every_other_key() {
+        let mods = |code, modifiers| KeyEvent::new(code, modifiers);
+        let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut keys: Vec<KeyEvent> = "q12345jklLpcxrsvn/fJKae m"
+            .chars()
+            .map(|ch| plain(KeyCode::Char(ch)))
+            .collect();
+        keys.extend([
+            mods(KeyCode::Char('L'), KeyModifiers::SHIFT),
+            plain(KeyCode::Tab),
+            mods(KeyCode::BackTab, KeyModifiers::SHIFT),
+            plain(KeyCode::Down),
+            plain(KeyCode::Up),
+            plain(KeyCode::Home),
+            plain(KeyCode::End),
+            plain(KeyCode::Backspace),
+            plain(KeyCode::Delete),
+            mods(KeyCode::Left, KeyModifiers::CONTROL),
+            mods(KeyCode::Right, KeyModifiers::CONTROL),
+            mods(KeyCode::Left, KeyModifiers::ALT),
+            mods(KeyCode::Right, KeyModifiers::ALT),
+            mods(KeyCode::Enter, KeyModifiers::CONTROL),
+            mods(KeyCode::Enter, KeyModifiers::ALT),
+            mods(KeyCode::Esc, KeyModifiers::CONTROL),
+            mods(KeyCode::Esc, KeyModifiers::ALT),
+            mods(KeyCode::Char('q'), KeyModifiers::CONTROL),
+            mods(KeyCode::Char('l'), KeyModifiers::ALT),
+        ]);
+
+        // From the feed, on a repost card, and from the post view with the
+        // third comment selected.
+        let mut feed = App::new();
+        press(&mut feed, KeyCode::Char('j'));
+        let mut repost = App::new();
+        press(&mut repost, KeyCode::Char('r'));
+        press(&mut repost, KeyCode::Char('k'));
+        let mut detail = maren_post_view();
+        press(&mut detail, KeyCode::Char('j'));
+        press(&mut detail, KeyCode::Char('j'));
+        for (name, mut app) in [("feed", feed), ("repost", repost), ("post view", detail)] {
+            app.status = None;
+            shift_l(&mut app);
+            press(&mut app, KeyCode::Right);
+            press(&mut app, KeyCode::Right);
+            let before = world(&app);
+            for &key in &keys {
+                app.on_key(key);
+                assert_eq!(app.reaction_bar, Some(Reaction::Support), "{name}: {key:?}");
+                assert_eq!(world(&app), before, "{name}: {key:?}");
+                assert!(!app.should_quit, "{name}: {key:?}");
+                assert_eq!(app.status, None, "{name}: {key:?}");
+                assert!(
+                    app.search.is_none()
+                        && app.send.is_none()
+                        && app.new_message.is_none()
+                        && app.profile_page.is_none(),
+                    "{name}: {key:?} opened something"
+                );
+            }
+            app.on_key(mods(KeyCode::Char('c'), KeyModifiers::CONTROL));
+            assert!(app.should_quit, "{name}: Ctrl-C still quits");
+        }
+    }
+
+    #[test]
+    fn shift_l_does_nothing_off_home() {
+        let mut apps: Vec<(&str, App)> = Vec::new();
+        for tab in ['2', '3', '4', '5'] {
+            let mut app = App::new();
+            press(&mut app, KeyCode::Char(tab));
+            apps.push(("tab", app));
+        }
+        let mut thread = App::new();
+        press(&mut thread, KeyCode::Char('4'));
+        press(&mut thread, KeyCode::Enter);
+        press(&mut thread, KeyCode::Esc);
+        apps.push(("messaging after a thread", thread));
+        let mut jobs = App::new();
+        press(&mut jobs, KeyCode::Char('3'));
+        jobs.fit_job_details(4);
+        press(&mut jobs, KeyCode::Char('J'));
+        apps.push(("scrolled jobs", jobs));
+        for down in [0, 1] {
+            let mut app = App::new();
+            press(&mut app, KeyCode::Char('j'));
+            if down == 1 {
+                press(&mut app, KeyCode::Enter);
+            }
+            press(&mut app, KeyCode::Char('v'));
+            apps.push(("profile from home", app));
+        }
+        let mut own = App::new();
+        press(&mut own, KeyCode::Char('p'));
+        type_str(&mut own, "hello");
+        press(&mut own, KeyCode::Enter);
+        press(&mut own, KeyCode::Char('v'));
+        apps.push(("your profile", own));
+        let mut network = App::new();
+        press(&mut network, KeyCode::Char('2'));
+        press(&mut network, KeyCode::Char('v'));
+        apps.push(("profile from my network", network));
+
+        for (name, mut app) in apps {
+            app.status = None;
+            let (before, page, scroll) = (world(&app), app.profile_page, app.job_scroll);
+            shift_l(&mut app);
+            press(&mut app, KeyCode::Char('L'));
+            assert_eq!(app.reaction_bar, None, "{name}");
+            assert_eq!(world(&app), before, "{name}");
+            assert_eq!(app.profile_page, page, "{name}");
+            assert_eq!(app.job_scroll, scroll, "{name}");
+            assert_eq!(app.status, None, "{name}: not even a toast");
+            assert!(app.search.is_none() && app.send.is_none() && app.new_message.is_none());
+        }
+    }
+
+    #[test]
+    fn shift_l_is_typed_in_every_text_box() {
+        let check = |name: &str, mut app: App, text: fn(&App) -> String| {
+            let reactions: Vec<_> = app
+                .posts
+                .iter()
+                .map(|p| (p.reactions, p.reaction))
+                .collect();
+            shift_l(&mut app);
+            press(&mut app, KeyCode::Char('L'));
+            assert!(text(&app).ends_with("LL"), "{name}: {:?}", text(&app));
+            assert_eq!(app.reaction_bar, None, "{name}");
+            assert_eq!(
+                app.posts
+                    .iter()
+                    .map(|p| (p.reactions, p.reaction))
+                    .collect::<Vec<_>>(),
+                reactions,
+                "{name}"
+            );
+        };
+        let mut composer = App::new();
+        press(&mut composer, KeyCode::Char('p'));
+        check("composer", composer, |a| a.draft.text().to_owned());
+
+        let mut comment = maren_post_view();
+        press(&mut comment, KeyCode::Char('c'));
+        check("comment box", comment, |a| {
+            a.comment_draft.text().to_owned()
+        });
+
+        let mut reply = App::new();
+        press(&mut reply, KeyCode::Char('4'));
+        press(&mut reply, KeyCode::Enter);
+        check("reply box", reply, |a| a.reply.text().to_owned());
+
+        for keys in ["/", "\n/"] {
+            let mut search = App::new();
+            for ch in keys.chars() {
+                press(
+                    &mut search,
+                    if ch == '\n' {
+                        KeyCode::Enter
+                    } else {
+                        KeyCode::Char(ch)
+                    },
+                );
+            }
+            check("search", search, |a| {
+                query(a).unwrap_or_default().to_owned()
+            });
+        }
+
+        for keys in ["s", "\ns"] {
+            let mut send = App::new();
+            for ch in keys.chars() {
+                press(
+                    &mut send,
+                    if ch == '\n' {
+                        KeyCode::Enter
+                    } else {
+                        KeyCode::Char(ch)
+                    },
+                );
+            }
+            check("send picker", send, |a| {
+                a.send
+                    .as_ref()
+                    .map(|p| p.query.text().to_owned())
+                    .unwrap_or_default()
+            });
+        }
+
+        let mut new_message = App::new();
+        press(&mut new_message, KeyCode::Char('4'));
+        press(&mut new_message, KeyCode::Char('n'));
+        check("new message picker", new_message, |a| {
+            a.new_message
+                .as_ref()
+                .map(|p| p.query.text().to_owned())
+                .unwrap_or_default()
+        });
     }
 }

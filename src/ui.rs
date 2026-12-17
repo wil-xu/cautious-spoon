@@ -35,6 +35,7 @@ use crate::app::first_line;
 use crate::app::search_needle;
 use crate::data::Job;
 use crate::data::Post;
+use crate::data::Reaction;
 use crate::data::Target;
 
 const BLUE: Color = Color::Rgb(10, 102, 194);
@@ -528,6 +529,9 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
             ],
         );
     }
+    if app.reaction_bar.is_some() {
+        return vec![("←/→", "choose"), ("enter", "react"), ("esc", "cancel")];
+    }
     if let Some(page) = &app.profile_page {
         return profile_hints(app, page);
     }
@@ -561,12 +565,14 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
         ),
         (_, Mode::PostDetail { comment }) => post_view_hints(app, comment),
         // `1-5 tabs` made room for `v profile`, as `tab next` did for
-        // `r repost`. Both keys still work.
+        // `r repost`, and `p post` for `L react`: the "Start a post (press
+        // p)" box above the feed already names `p`. All three keys still
+        // work.
         (Tab::Home, Mode::Browse) => vec![
             ("j/k", "move"),
             ("l", "like"),
+            ("L", "react"),
             ("enter", "open"),
-            ("p", "post"),
             ("r", "repost"),
             ("s", "send"),
             ("v", "profile"),
@@ -670,13 +676,15 @@ fn text_box_hints(
 /// move between, and `x delete` only when the selected comment is yours, in
 /// place of `r repost`: the footer has room for one of them next to
 /// `v profile`, and Repost is still spelled out on the card's action row.
+/// `L react` took `c comment`'s place, since the "Add a comment" box under
+/// the comments already says `Press c to comment`. `c` still works.
 fn post_view_hints(app: &App, comment: usize) -> Vec<(&'static str, &'static str)> {
     let comments = app.selected_post().map_or(0, |p| p.comments.len());
     let mut hints = Vec::new();
     if comments >= 2 {
         hints.push(("j/k", "comments"));
     }
-    hints.extend([("l", "like"), ("c", "comment")]);
+    hints.extend([("l", "like"), ("L", "react")]);
     hints.push(if app.is_yours(comment) {
         ("x", "delete")
     } else {
@@ -870,15 +878,28 @@ fn counts_line(post: &Post) -> Line<'static> {
     Line::styled(counts_text(post), Style::new().fg(DIM))
 }
 
-/// `Like  Comment  Repost  Send`, where Like becomes `Liked` and Repost
-/// becomes `Reposted`, both bold light blue.
+/// The color your reaction is drawn in, on the action row and in the
+/// reaction bar.
+fn reaction_color(reaction: Reaction) -> Color {
+    match reaction {
+        Reaction::Like => LIGHT_BLUE,
+        Reaction::Celebrate => GREEN,
+        Reaction::Support => Color::Magenta,
+        Reaction::Love => RED,
+        Reaction::Insightful => Color::Yellow,
+        Reaction::Funny => Color::Cyan,
+    }
+}
+
+/// `Like  Comment  Repost  Send`, where Like becomes your reaction (`Liked`,
+/// `Celebrate`, …) bold in its color, and Repost becomes `Reposted`, bold
+/// light blue.
 fn actions_line(post: &Post, reposted: bool) -> Line<'static> {
     let rest = Style::new().fg(Color::Gray);
     let done = Style::new().fg(LIGHT_BLUE).bold();
-    let like = if post.liked {
-        Span::styled("Liked", done)
-    } else {
-        Span::styled("Like", rest)
+    let like = match post.reaction {
+        Some(r) => Span::styled(r.label(), Style::new().fg(reaction_color(r)).bold()),
+        None => Span::styled("Like", rest),
     };
     let repost = if reposted {
         Span::styled("Reposted", done)
@@ -891,6 +912,79 @@ fn actions_line(post: &Post, reposted: bool) -> Line<'static> {
         repost,
         Span::styled("  Send", rest),
     ])
+}
+
+/// Columns between two names in the reaction bar.
+const REACTION_GAP: &str = "  ";
+/// Stands for the names a narrow reaction bar leaves out on that side.
+const MORE_REACTIONS: &str = "…";
+
+/// The reaction bar for a row `width` columns wide, in place of the action
+/// row: `Like  Celebrate  Support  Love  Insightful  Funny` (49 columns),
+/// `focus` white on blue with no padding, so nothing shifts as it moves,
+/// `current` (your reaction) bold in its color when not focused, the rest
+/// gray. When the whole bar doesn't fit it shows a run of whole names with a
+/// `…` for the names hidden on each side that has any, spaced like a name.
+/// The run starts at the earliest name from which, extended to the right as
+/// far as fits, it still reaches `focus`, and it extends as far right as
+/// fits. When not even `focus` fits with its markers, `focus` shows alone,
+/// cut with `…`.
+fn reaction_bar_line(focus: Reaction, current: Option<Reaction>, width: usize) -> Line<'static> {
+    let names = Reaction::ALL;
+    let f = focus.index();
+    let last_name = names.len() - 1;
+    let gap = width_of(REACTION_GAP);
+    let marker = width_of(MORE_REACTIONS) + gap;
+    // Names `first..=last`, the gaps between them and the markers they need.
+    let run_width = |first: usize, last: usize| {
+        names[first..=last]
+            .iter()
+            .map(|r| width_of(r.name()))
+            .sum::<usize>()
+            + gap * (last - first)
+            + if first > 0 { marker } else { 0 }
+            + if last < last_name { marker } else { 0 }
+    };
+    let focused = Style::new().fg(Color::White).bg(BLUE).bold();
+    let style = |r: Reaction| {
+        if r == focus {
+            focused
+        } else if Some(r) == current {
+            Style::new().fg(reaction_color(r)).bold()
+        } else {
+            Style::new().fg(Color::Gray)
+        }
+    };
+    let dim = Style::new().fg(DIM);
+
+    // A run that reaches the focus extended as far right as it fits does
+    // so already at the focus, since every name added widens it.
+    let Some(first) = (0..=f).find(|&first| run_width(first, f) <= width) else {
+        if width == 0 {
+            return Line::default();
+        }
+        return Line::from(Span::styled(truncate(focus.name(), width), focused));
+    };
+    let mut last = f;
+    while last < last_name && run_width(first, last + 1) <= width {
+        last += 1;
+    }
+    let mut spans = Vec::new();
+    if first > 0 {
+        spans.push(Span::styled(MORE_REACTIONS, dim));
+        spans.push(Span::raw(REACTION_GAP));
+    }
+    for (n, &r) in names[first..=last].iter().enumerate() {
+        if n > 0 {
+            spans.push(Span::raw(REACTION_GAP));
+        }
+        spans.push(Span::styled(r.name(), style(r)));
+    }
+    if last < last_name {
+        spans.push(Span::raw(REACTION_GAP));
+        spans.push(Span::styled(MORE_REACTIONS, dim));
+    }
+    Line::from(spans)
 }
 
 /// The body cut to `CARD_BODY_LINES` rows, ending in `…more` when cut.
@@ -943,11 +1037,18 @@ fn render_feed(frame: &mut Frame, app: &App, area: Rect) {
 
     // 2 border columns and 2 padding columns.
     let width = usize_of(feed.width.saturating_sub(4));
-    let cards: Vec<Vec<Line>> = app
+    let mut cards: Vec<Vec<Line>> = app
         .feed
         .iter()
         .map(|&c| card_lines(app, c, width))
         .collect();
+    // The reaction bar takes the selected card's action row, its last line,
+    // so no card changes height.
+    if let (Some(focus), Some(post)) = (app.reaction_bar, app.selected_post())
+        && let Some(row) = cards.get_mut(app.post_sel).and_then(|c| c.last_mut())
+    {
+        *row = reaction_bar_line(focus, post.reaction, width);
+    }
     let heights: Vec<usize> = cards.iter().map(|c| c.len() + 2).collect();
     let first = first_visible(&heights, app.post_sel, usize_of(feed.height));
 
@@ -989,7 +1090,15 @@ fn render_post_detail(frame: &mut Frame, app: &App, area: Rect, selected: usize)
     let inner = block.inner(area);
     let width = usize_of(inner.width);
     frame.render_widget(block, area);
-    let (content, comment_box) = post_detail_areas(inner);
+    // On a card whose inside is only the comment box's height, the box
+    // would leave the post no row at all; while the reaction bar is open
+    // the box gives way, so the bar has a row.
+    let (content, comment_box) = if app.reaction_bar.is_some() && inner.height <= COMMENT_BOX_HEIGHT
+    {
+        (inner, None)
+    } else {
+        post_detail_areas(inner)
+    };
 
     let mut lines = vec![author_line(post.author, post.hours_ago, width)];
     lines.extend(
@@ -1005,7 +1114,11 @@ fn render_post_detail(frame: &mut Frame, app: &App, area: Rect, selected: usize)
     );
     lines.push(Line::raw(""));
     lines.push(counts_line(post));
-    lines.push(actions_line(post, app.reposted(post.id)));
+    let action_row = lines.len();
+    lines.push(match app.reaction_bar {
+        Some(focus) => reaction_bar_line(focus, post.reaction, width),
+        None => actions_line(post, app.reposted(post.id)),
+    });
     lines.push(Line::styled("─".repeat(width), Style::new().fg(BORDER)));
     if post.comments.is_empty() {
         lines.push(Line::styled("No comments yet", Style::new().fg(DIM)));
@@ -1040,7 +1153,17 @@ fn render_post_detail(frame: &mut Frame, app: &App, area: Rect, selected: usize)
             selected_end = lines.len();
         }
     }
-    let scroll = selected_end.saturating_sub(usize_of(content.height));
+    let rows = usize_of(content.height);
+    let mut scroll = selected_end.saturating_sub(rows);
+    // While the reaction bar is open, scroll just far enough that its row
+    // shows too: up to it when the selected comment has pushed it off the
+    // top, down to it when a long post leaves it below. Nothing is stored,
+    // so closing the bar puts the view back exactly as it was.
+    if app.reaction_bar.is_some() && rows > 0 {
+        scroll = scroll
+            .min(action_row)
+            .max((action_row + 1).saturating_sub(rows));
+    }
     frame.render_widget(Paragraph::new(lines).scroll((u16_of(scroll), 0)), content);
 
     if let Some(area) = comment_box {
@@ -3134,7 +3257,7 @@ mod tests {
         let mut app = post_view(0);
         assert_eq!(
             footer(&app),
-            "j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit"
+            "j/k comments  l like  L react  r repost  s send  v profile  esc back  q quit"
         );
         assert!(hints_line(&hints(&app)).width() <= 80);
         press(&mut app, KeyCode::Char('c'));
@@ -5363,11 +5486,11 @@ mod tests {
         for (app, want) in [
             (
                 &feed,
-                "j/k move  l like  enter open  p post  r repost  s send  v profile  q quit",
+                "j/k move  l like  L react  enter open  r repost  s send  v profile  q quit",
             ),
             (
                 &detail,
-                "j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit",
+                "j/k comments  l like  L react  r repost  s send  v profile  esc back  q quit",
             ),
             (&picker, "type filter  ↑/↓ move  enter send  esc cancel"),
         ] {
@@ -6160,11 +6283,11 @@ mod tests {
         let cases = [
             (
                 App::new(),
-                "j/k move  l like  enter open  p post  r repost  s send  v profile  q quit",
+                "j/k move  l like  L react  enter open  r repost  s send  v profile  q quit",
             ),
             (
                 every_state().remove(2).1,
-                "j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit",
+                "j/k comments  l like  L react  r repost  s send  v profile  esc back  q quit",
             ),
             (
                 {
@@ -6219,10 +6342,10 @@ mod tests {
                 assert_single_width("profile hints", what);
             }
         }
-        // The two tightest sets fill the line exactly, and Home has room.
-        assert_eq!(hints_line(&hints(&cases[1].0)).width(), 80);
+        // My Network fills the line exactly; the post view and Home have room.
+        assert_eq!(hints_line(&hints(&cases[1].0)).width(), 78);
         assert_eq!(hints_line(&hints(&cases[2].0)).width(), 80);
-        assert_eq!(hints_line(&hints(&cases[0].0)).width(), 75);
+        assert_eq!(hints_line(&hints(&cases[0].0)).width(), 76);
         for label in [
             ABOUT,
             EXPERIENCE,
@@ -6294,10 +6417,8 @@ mod tests {
     #[test]
     fn the_post_view_footer_names_x_delete_only_for_your_comment() {
         let footer = |app: &App| footer_at_80(app);
-        let others =
-            "j/k comments  l like  c comment  r repost  s send  v profile  esc back  q quit";
-        let yours =
-            "j/k comments  l like  c comment  x delete  s send  v profile  esc back  q quit";
+        let others = "j/k comments  l like  L react  r repost  s send  v profile  esc back  q quit";
+        let yours = "j/k comments  l like  L react  x delete  s send  v profile  esc back  q quit";
 
         // Maren Holt's post: a seed comment, then yours, then a seed one again.
         let mut app = post_view(0);
@@ -6306,7 +6427,7 @@ mod tests {
         app.status = None;
         assert_eq!(app.mode, Mode::PostDetail { comment: 3 });
         assert_eq!(footer(&app), yours);
-        assert_eq!(hints_line(&hints(&app)).width(), 80);
+        assert_eq!(hints_line(&hints(&app)).width(), 78);
         press(&mut app, KeyCode::Char('k'));
         assert_eq!(footer(&app), others);
         press(&mut app, KeyCode::Char('j'));
@@ -6319,13 +6440,13 @@ mod tests {
         assert_eq!(app.selected_post().map(|p| p.author), Some("Lucia Brandt"));
         assert_eq!(
             footer(&app),
-            "l like  c comment  r repost  s send  v profile  esc back  q quit"
+            "l like  L react  r repost  s send  v profile  esc back  q quit"
         );
         comment_on(&mut app, "Thanks");
         app.status = None;
         assert_eq!(
             footer(&app),
-            "l like  c comment  x delete  s send  v profile  esc back  q quit"
+            "l like  L react  x delete  s send  v profile  esc back  q quit"
         );
         // A repost card's post view follows the original's comments.
         press(&mut app, KeyCode::Esc);
@@ -6336,7 +6457,7 @@ mod tests {
         assert_eq!(app.mode, Mode::PostDetail { comment: 0 });
         assert_eq!(
             footer(&app),
-            "l like  c comment  x delete  s send  v profile  esc back  q quit"
+            "l like  L react  x delete  s send  v profile  esc back  q quit"
         );
     }
 
@@ -7929,6 +8050,1000 @@ mod tests {
                             let body = screen_areas(Rect::new(0, 0, width, height))[1];
                             if body.width >= 2 && body.height >= 2 {
                                 assert_bordered(&buf, body, &format!("{name} at {width}x{height}"));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ Reactions
+
+    /// `L` as a terminal sends it, with Shift held.
+    fn shift_l(app: &mut App) {
+        app.on_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
+    }
+
+    /// Reacts with `reaction` on the selected post through the bar.
+    fn react_with(app: &mut App, reaction: Reaction) {
+        shift_l(app);
+        for _ in 0..Reaction::ALL.len() {
+            press(app, KeyCode::Left);
+        }
+        for _ in 0..reaction.index() {
+            press(app, KeyCode::Right);
+        }
+        press(app, KeyCode::Enter);
+        assert_eq!(app.reaction_bar, None);
+    }
+
+    /// The bar's text, as a plain string.
+    fn bar_text(focus: Reaction, current: Option<Reaction>, width: usize) -> String {
+        reaction_bar_line(focus, current, width)
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect()
+    }
+
+    /// The row on screen whose text starts with `start` inside the feed
+    /// column's border and padding at 120 columns, as its y.
+    fn row_starting(buf: &Buffer, x: u16, start: &str) -> Option<u16> {
+        (0..buf.area.height).find(|&y| text_between(buf, y, x, buf.area.width).starts_with(start))
+    }
+
+    const FULL_BAR: &str = "Like  Celebrate  Support  Love  Insightful  Funny";
+
+    #[test]
+    fn the_action_row_shows_your_reaction_in_its_color() {
+        let cases = [
+            (None, "Like", Color::Gray, false),
+            (Some(Reaction::Like), "Liked", LIGHT_BLUE, true),
+            (Some(Reaction::Celebrate), "Celebrate", GREEN, true),
+            (Some(Reaction::Support), "Support", Color::Magenta, true),
+            (Some(Reaction::Love), "Love", RED, true),
+            (
+                Some(Reaction::Insightful),
+                "Insightful",
+                Color::Yellow,
+                true,
+            ),
+            (Some(Reaction::Funny), "Funny", Color::Cyan, true),
+        ];
+        for (reaction, label, color, bold) in cases {
+            let make = |detail: bool| {
+                let mut app = App::new();
+                if let Some(r) = reaction {
+                    react_with(&mut app, r);
+                }
+                if detail {
+                    press(&mut app, KeyCode::Enter);
+                }
+                app
+            };
+            let want_count = if reaction.is_some() { 343 } else { 342 };
+            for (what, app) in [("feed", &make(false)), ("post view", &make(true))] {
+                let buf = buffer(app, 120, 30);
+                let row = format!("{label}  Comment  Repost  Send");
+                let y = row_starting(&buf, 26, &format!("{row} "))
+                    .unwrap_or_else(|| panic!("{what}: no {row:?}\n{}", screen(app, 120, 30)));
+                for x in 26..26 + u16_of(width_of(label)) {
+                    let cell = &buf[(x, y)];
+                    assert_eq!(cell.fg, color, "{what} {label} at {x}");
+                    assert_eq!(
+                        cell.modifier.contains(Modifier::BOLD),
+                        bold,
+                        "{what} {label}"
+                    );
+                }
+                // The rest of the row is as it was.
+                let after = 26 + u16_of(width_of(label));
+                assert_eq!(buf[(after + 2, y)].fg, Color::Gray, "{what} Comment");
+                assert!(!buf[(after + 2, y)].modifier.contains(Modifier::BOLD));
+                let s = screen(app, 120, 30);
+                assert!(
+                    s.contains(&format!("{want_count} reactions · 3 comments")),
+                    "{what}: {s}"
+                );
+                if label != "Liked" {
+                    assert!(!s.contains("Liked"), "{what}: {s}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn switching_reactions_changes_the_label_but_not_the_count() {
+        let mut app = App::new();
+        react_with(&mut app, Reaction::Like);
+        let s = screen(&app, 120, 30);
+        assert!(s.contains("343 reactions · 3 comments"), "{s}");
+        assert!(s.contains("Liked  Comment  Repost  Send"), "{s}");
+        react_with(&mut app, Reaction::Celebrate);
+        let s = screen(&app, 120, 30);
+        assert!(s.contains("343 reactions · 3 comments"), "{s}");
+        assert!(s.contains("Celebrate  Comment  Repost  Send"), "{s}");
+        assert!(!s.contains("Liked"), "{s}");
+        react_with(&mut app, Reaction::Funny);
+        let s = screen(&app, 120, 30);
+        assert!(s.contains("343 reactions · 3 comments"), "{s}");
+        assert!(s.contains("Funny  Comment  Repost  Send"), "{s}");
+        assert!(!s.contains("Celebrate  Comment"), "{s}");
+        // l takes it away: back to Like and 342.
+        press(&mut app, KeyCode::Char('l'));
+        let s = screen(&app, 120, 30);
+        assert!(s.contains("342 reactions · 3 comments"), "{s}");
+        assert!(s.contains("Like  Comment  Repost  Send"), "{s}");
+        assert!(!s.contains("Funny  Comment"), "{s}");
+    }
+
+    #[test]
+    fn a_reaction_through_a_repost_shows_on_both_cards() {
+        let mut app = reposted(0);
+        press(&mut app, KeyCode::Char('k'));
+        assert!(app.feed[app.post_sel].repost);
+        react_with(&mut app, Reaction::Love);
+        let buf = buffer(&app, 120, 30);
+        let s = screen(&app, 120, 30);
+        assert_eq!(s.matches("343 reactions · 3 comments").count(), 2, "{s}");
+        assert_eq!(s.matches("Love  Comment  Reposted  Send").count(), 2, "{s}");
+        // Both say Love in bold red: rows 14 and 23, as in the repost capture.
+        for y in [14, 23] {
+            assert_eq!(
+                text_between(&buf, y, 26, 55),
+                "Love  Comment  Reposted  Send"
+            );
+            for x in 26..30 {
+                assert_eq!(buf[(x, y)].fg, RED, "{x},{y}");
+                assert!(buf[(x, y)].modifier.contains(Modifier::BOLD));
+            }
+        }
+        // And through the original's card, Funny shows on both.
+        press(&mut app, KeyCode::Char('j'));
+        react_with(&mut app, Reaction::Funny);
+        let s = screen(&app, 120, 30);
+        assert_eq!(
+            s.matches("Funny  Comment  Reposted  Send").count(),
+            2,
+            "{s}"
+        );
+        assert_eq!(s.matches("343 reactions · 3 comments").count(), 2, "{s}");
+    }
+
+    #[test]
+    fn the_reaction_bar_replaces_the_selected_cards_action_row() {
+        let closed = App::new();
+        let mut open = App::new();
+        shift_l(&mut open);
+        for (width, height) in [(120, 30), (80, 24)] {
+            let before = buffer(&closed, width, height);
+            let after = buffer(&open, width, height);
+            let [_, body, footer] = screen_areas(Rect::new(0, 0, width, height));
+            let [_, center, _] = home_columns(body);
+            let x = center.x + 2;
+            // Maren Holt's card: header, Start a post, then 6 rows to the
+            // action row.
+            let y = 13;
+            assert_eq!(
+                text_between(&before, y, x, x + 27),
+                "Like  Comment  Repost  Send"
+            );
+            let row = text_between(&after, y, center.x, center.right());
+            let inside = usize_of(center.width) - 4;
+            assert_eq!(
+                row,
+                format!("│ {FULL_BAR}{} │", " ".repeat(inside - 49)),
+                "{width}x{height}"
+            );
+            // The focused name, Like, is white on blue, bold, with no padding.
+            assert_eq!(after[(x - 1, y)].bg, before[(x - 1, y)].bg);
+            for dx in 0..4 {
+                let cell = &after[(x + dx, y)];
+                assert_eq!((cell.fg, cell.bg), (Color::White, BLUE), "{dx}");
+                assert!(cell.modifier.contains(Modifier::BOLD));
+            }
+            assert_ne!(after[(x + 4, y)].bg, BLUE, "no padding after it");
+            // The other names are gray.
+            for dx in 6..u16_of(width_of(FULL_BAR)) {
+                let cell = &after[(x + dx, y)];
+                if cell.symbol() != " " {
+                    assert_eq!(cell.fg, Color::Gray, "{dx}");
+                    assert!(!cell.modifier.contains(Modifier::BOLD), "{dx}");
+                }
+            }
+            // Nothing else moved: every other row but the footer is the same,
+            // so no card changed height.
+            for yy in 0..height {
+                if yy == y || yy == footer.y {
+                    continue;
+                }
+                for xx in 0..width {
+                    assert_eq!(
+                        before[(xx, yy)],
+                        after[(xx, yy)],
+                        "{xx},{yy} at {width}x{height}"
+                    );
+                }
+            }
+            assert_eq!(
+                screen(&open, width, height).lines().last().map(str::trim),
+                Some("←/→ choose  enter react  esc cancel")
+            );
+        }
+    }
+
+    #[test]
+    fn the_bar_marks_your_reaction_and_follows_the_focus() {
+        let mut app = App::new();
+        react_with(&mut app, Reaction::Celebrate);
+        shift_l(&mut app);
+        let x = 26;
+        let y = 13;
+        let at = |app: &App| buffer(app, 120, 30);
+        // Focused on Celebrate, your reaction: white on blue.
+        let buf = at(&app);
+        assert_eq!(text_between(&buf, y, x, x + 49), FULL_BAR);
+        for dx in 6..15 {
+            assert_eq!(
+                (buf[(x + dx, y)].fg, buf[(x + dx, y)].bg),
+                (Color::White, BLUE)
+            );
+        }
+        // Move to Funny: Celebrate is bold green, Funny is focused, the row
+        // doesn't shift.
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Right);
+        }
+        let buf = at(&app);
+        assert_eq!(text_between(&buf, y, x, x + 49), FULL_BAR);
+        for dx in 6..15 {
+            let cell = &buf[(x + dx, y)];
+            assert_eq!(cell.fg, GREEN, "{dx}");
+            assert!(cell.modifier.contains(Modifier::BOLD));
+            assert_ne!(cell.bg, BLUE);
+        }
+        for dx in 44..49 {
+            assert_eq!(
+                (buf[(x + dx, y)].fg, buf[(x + dx, y)].bg),
+                (Color::White, BLUE)
+            );
+        }
+        for dx in 0..4 {
+            assert_eq!(buf[(x + dx, y)].fg, Color::Gray, "Like is gray");
+        }
+        // With Like yours, it is bold light blue when not focused.
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('l'));
+        shift_l(&mut app);
+        press(&mut app, KeyCode::Right);
+        let buf = at(&app);
+        for dx in 0..4 {
+            let cell = &buf[(x + dx, y)];
+            assert_eq!(cell.fg, LIGHT_BLUE);
+            assert!(cell.modifier.contains(Modifier::BOLD));
+        }
+        // Enter shows the new reaction on the action row, Esc the old one.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(
+            text_between(&at(&app), y, x, x + 27),
+            "Liked  Comment  Repost  Sen"
+        );
+        shift_l(&mut app);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            text_between(&at(&app), y, x, x + 31),
+            "Celebrate  Comment  Repost  Sen"
+        );
+    }
+
+    #[test]
+    fn the_bar_replaces_the_action_row_in_the_post_view_and_on_a_repost() {
+        // The post view with the second comment selected (with the third the
+        // action row has scrolled off at 80×24), a repost card and its post
+        // view.
+        type Make = fn() -> App;
+        let states: [(&str, Make); 3] = [
+            ("post view", || {
+                let mut app = post_view(0);
+                press(&mut app, KeyCode::Char('j'));
+                app
+            }),
+            ("repost", || {
+                let mut app = reposted(0);
+                press(&mut app, KeyCode::Char('k'));
+                app
+            }),
+            ("repost's post view", || {
+                let mut app = reposted(0);
+                press(&mut app, KeyCode::Char('k'));
+                press(&mut app, KeyCode::Enter);
+                app
+            }),
+        ];
+        for (name, make) in states {
+            let closed = make();
+            let mut open = make();
+            shift_l(&mut open);
+            for (width, height) in [(120, 30), (80, 24)] {
+                let before = buffer(&closed, width, height);
+                let after = buffer(&open, width, height);
+                let [_, body, footer] = screen_areas(Rect::new(0, 0, width, height));
+                let [_, center, _] = home_columns(body);
+                let mut changed: Vec<u16> = (0..height)
+                    .filter(|&y| y != footer.y)
+                    .filter(|&y| (0..width).any(|x| before[(x, y)] != after[(x, y)]))
+                    .collect();
+                assert_eq!(
+                    changed.len(),
+                    1,
+                    "{name} at {width}x{height}: rows {changed:?}"
+                );
+                let y = changed.remove(0);
+                let x = center.x + 2;
+                assert!(
+                    text_between(&before, y, x, center.right())
+                        .starts_with("Like  Comment  Repost"),
+                    "{name}"
+                );
+                assert!(
+                    text_between(&after, y, x, center.right()).starts_with(FULL_BAR),
+                    "{name}"
+                );
+                for xx in 0..width {
+                    if !(x..center.right() - 2).contains(&xx) {
+                        assert_eq!(before[(xx, y)], after[(xx, y)], "{name} border at {xx}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_bar_shows_whole_names_around_the_focus() {
+        // The examples, drawn exactly.
+        assert_eq!(
+            bar_text(Reaction::Like, None, 36),
+            "Like  Celebrate  Support  Love  …"
+        );
+        assert_eq!(
+            bar_text(Reaction::Funny, None, 36),
+            "…  Support  Love  Insightful  Funny"
+        );
+        // At 26 it extends to Funny, which fits exactly, so no `…` on
+        // the right; at 36 focused on Insightful it reaches Funny too.
+        assert_eq!(
+            bar_text(Reaction::Insightful, None, 26),
+            "…  Love  Insightful  Funny"
+        );
+        assert_eq!(width_of(&bar_text(Reaction::Insightful, None, 26)), 26);
+        assert_eq!(
+            bar_text(Reaction::Insightful, None, 25),
+            "…  Love  Insightful  …"
+        );
+        assert_eq!(
+            bar_text(Reaction::Insightful, None, 36),
+            "…  Support  Love  Insightful  Funny"
+        );
+        assert_eq!(bar_text(Reaction::Like, None, 52), FULL_BAR);
+        assert_eq!(bar_text(Reaction::Funny, None, 49), FULL_BAR);
+        // Too narrow for the focused name with its markers: alone, cut.
+        assert_eq!(bar_text(Reaction::Insightful, None, 12), "Insightful");
+        assert_eq!(bar_text(Reaction::Insightful, None, 6), "Insig…");
+        assert_eq!(bar_text(Reaction::Celebrate, None, 1), "…");
+        assert_eq!(bar_text(Reaction::Celebrate, None, 0), "");
+
+        // On screen, at 50, 40 and 30 columns (46, 36 and 26 inside).
+        let at = |width: u16, focus: Reaction| {
+            let mut app = App::new();
+            shift_l(&mut app);
+            for _ in 0..focus.index() {
+                press(&mut app, KeyCode::Right);
+            }
+            let buf = buffer(&app, width, 24);
+            text_between(&buf, 13, 0, width)
+        };
+        assert_eq!(
+            at(40, Reaction::Like),
+            "│ Like  Celebrate  Support  Love  …    │"
+        );
+        assert_eq!(
+            at(40, Reaction::Funny),
+            "│ …  Support  Love  Insightful  Funny  │"
+        );
+        assert_eq!(
+            at(30, Reaction::Insightful),
+            "│ …  Love  Insightful  Funny │"
+        );
+        assert_eq!(
+            at(40, Reaction::Insightful),
+            "│ …  Support  Love  Insightful  Funny  │"
+        );
+        assert_eq!(
+            at(50, Reaction::Like),
+            "│ Like  Celebrate  Support  Love  Insightful  …  │"
+        );
+
+        // Every focus, every reaction of yours and every width up to 60.
+        for focus in Reaction::ALL {
+            for current in std::iter::once(None).chain(Reaction::ALL.map(Some)) {
+                for width in 0..=60 {
+                    let line = reaction_bar_line(focus, current, width);
+                    let text = bar_text(focus, current, width);
+                    assert!(line.width() <= width, "{focus:?} at {width}: {text:?}");
+                    assert_single_width("reaction bar", &text);
+                    if width >= 49 {
+                        assert_eq!(text, FULL_BAR, "{width}");
+                        continue;
+                    }
+                    let words: Vec<&str> = text.split("  ").collect();
+                    if words.len() == 1 {
+                        // The focused name alone, cut only when too wide.
+                        let alone = if width == 0 {
+                            String::new()
+                        } else {
+                            truncate(focus.name(), width)
+                        };
+                        assert_eq!(text, alone, "{focus:?} at {width}");
+                        continue;
+                    }
+                    let names: Vec<&str> = words.iter().copied().filter(|w| *w != "…").collect();
+                    let first = Reaction::ALL
+                        .iter()
+                        .position(|r| r.name() == names[0])
+                        .unwrap_or_else(|| panic!("{text:?} starts with a whole name"));
+                    let run: Vec<&str> = Reaction::ALL[first..first + names.len()]
+                        .iter()
+                        .map(|r| r.name())
+                        .collect();
+                    assert_eq!(names, run, "whole names in order: {text:?}");
+                    assert!(names.contains(&focus.name()), "{text:?} holds {focus:?}");
+                    assert_eq!(words[0] == "…", first > 0, "{text:?}");
+                    assert_eq!(
+                        words.last() == Some(&"…"),
+                        first + names.len() < Reaction::ALL.len(),
+                        "{text:?}"
+                    );
+                    // It extends as far right as fits.
+                    let last = first + names.len() - 1;
+                    if last < 5 {
+                        let wider: usize = Reaction::ALL[first..=last + 1]
+                            .iter()
+                            .map(|r| r.name().len() + 2)
+                            .sum::<usize>()
+                            - 2
+                            + if first > 0 { 3 } else { 0 }
+                            + if last + 1 < 5 { 3 } else { 0 };
+                        assert!(wider > width, "{text:?} could take one more at {width}");
+                    }
+                    // It starts as early as it can and still hold the focus.
+                    if first > 0 {
+                        let earlier: usize = Reaction::ALL[first - 1..=focus.index()]
+                            .iter()
+                            .map(|r| r.name().len() + 2)
+                            .sum::<usize>()
+                            - 2
+                            + if first > 1 { 3 } else { 0 }
+                            + if focus.index() < 5 { 3 } else { 0 };
+                        assert!(earlier > width, "{text:?} could start earlier at {width}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_home_footer_fits_with_the_bar_open_and_closed() {
+        let bar = "←/→ choose  enter react  esc cancel";
+        let mut opened = 0;
+        for (name, mut app) in every_state() {
+            if app.tab != Tab::Home {
+                continue;
+            }
+            app.status = None;
+            let closed = footer_at_80(&app);
+            assert!(hints_line(&hints(&app)).width() <= 80, "{name}: {closed}");
+            assert_eq!(
+                hints_line(&hints(&app)).to_string().trim(),
+                closed,
+                "{name}"
+            );
+            let can_open = app.search.is_none()
+                && app.send.is_none()
+                && app.profile_page.is_none()
+                && matches!(app.mode, Mode::Browse | Mode::PostDetail { .. });
+            if can_open {
+                assert!(closed.contains("l like  L react  "), "{name}: {closed}");
+            }
+            shift_l(&mut app);
+            assert_eq!(app.reaction_bar.is_some(), can_open, "{name}");
+            if can_open {
+                opened += 1;
+                assert_eq!(footer_at_80(&app), bar, "{name}");
+                assert!(hints_line(&hints(&app)).width() <= 80);
+                for _ in 0..6 {
+                    press(&mut app, KeyCode::Right);
+                    assert_eq!(footer_at_80(&app), bar, "{name}");
+                }
+            }
+        }
+        assert!(opened >= 5, "the feed, reposts and post views were checked");
+        // The exact sets, and their widths.
+        let mut feed = App::new();
+        let mut detail = post_view(0);
+        assert_eq!(
+            footer_at_80(&feed),
+            "j/k move  l like  L react  enter open  r repost  s send  v profile  q quit"
+        );
+        assert_eq!(hints_line(&hints(&feed)).width(), 76);
+        assert_eq!(
+            footer_at_80(&detail),
+            "j/k comments  l like  L react  r repost  s send  v profile  esc back  q quit"
+        );
+        assert_eq!(hints_line(&hints(&detail)).width(), 78);
+        comment_on(&mut detail, "Mine");
+        detail.status = None;
+        assert_eq!(
+            footer_at_80(&detail),
+            "j/k comments  l like  L react  x delete  s send  v profile  esc back  q quit"
+        );
+        assert_eq!(hints_line(&hints(&detail)).width(), 78);
+        for app in [&mut feed, &mut detail] {
+            shift_l(app);
+            assert_eq!(footer_at_80(app), bar);
+            assert_eq!(hints_line(&hints(app)).width(), 37);
+            for (key, what) in hints(app) {
+                assert_single_width("reaction bar hints", key);
+                assert_single_width("reaction bar hints", what);
+            }
+        }
+        for r in Reaction::ALL {
+            assert_single_width("reaction", r.name());
+            assert_single_width("reaction", r.label());
+        }
+    }
+
+    #[test]
+    fn every_key_the_reaction_footers_name_does_something() {
+        let feed = || App::new();
+        let detail = || post_view(0);
+        for make in [&feed as &dyn Fn() -> App, &detail] {
+            assert!(acts(make, KeyCode::Char('L')), "L opens the bar");
+            let open = || {
+                let mut app = make();
+                shift_l(&mut app);
+                press(&mut app, KeyCode::Right);
+                app
+            };
+            for (key, _) in hints(&open()) {
+                let codes = match key {
+                    "←/→" => vec![KeyCode::Left, KeyCode::Right],
+                    k => hint_keys(k),
+                };
+                // Moving the focus changes only styles, so compare cells.
+                let changes = |code| {
+                    let mut app = open();
+                    let before = buffer(&app, 120, 30);
+                    press(&mut app, code);
+                    buffer(&app, 120, 30) != before
+                };
+                assert!(codes.into_iter().any(changes), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_reaction_bar_stays_inside_its_card_at_every_size() {
+        // Feed states, each with the bar closed, then open with the focus
+        // moved `n` names right. (The post view scrolls to the bar, so it
+        // has its own test.)
+        let open = |make: fn() -> App, n: usize| {
+            let mut app = make();
+            shift_l(&mut app);
+            for _ in 0..n {
+                press(&mut app, KeyCode::Right);
+            }
+            (make(), app)
+        };
+        let states = [
+            ("feed on Like", open(App::new, 0)),
+            (
+                "feed on Funny over Celebrate",
+                open(
+                    || {
+                        let mut app = App::new();
+                        press(&mut app, KeyCode::Char('j'));
+                        react_with(&mut app, Reaction::Celebrate);
+                        app
+                    },
+                    5,
+                ),
+            ),
+            (
+                "repost card on Insightful",
+                open(
+                    || {
+                        let mut app = reposted(0);
+                        press(&mut app, KeyCode::Char('k'));
+                        app
+                    },
+                    4,
+                ),
+            ),
+            (
+                "wide published post",
+                open(
+                    || {
+                        let mut app = App::new();
+                        press(&mut app, KeyCode::Char('p'));
+                        type_str(&mut app, &WIDE.repeat(8));
+                        press(&mut app, KeyCode::Enter);
+                        app
+                    },
+                    2,
+                ),
+            ),
+        ];
+        std::thread::scope(|scope| {
+            for (name, (closed, open)) in &states {
+                scope.spawn(move || {
+                    let mut t_closed =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    let mut t_open =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    for width in 1..=140 {
+                        for height in 1..=40 {
+                            t_closed.backend_mut().resize(width, height);
+                            t_open.backend_mut().resize(width, height);
+                            t_closed
+                                .draw(|f| draw(f, closed))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            t_open
+                                .draw(|f| draw(f, open))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            let before = t_closed.backend().buffer();
+                            let after = t_open.backend().buffer();
+                            let [_, body, footer] = screen_areas(Rect::new(0, 0, width, height));
+                            let [_, center, _] = home_columns(body);
+                            // Only the action row's inside, and the footer,
+                            // may differ: no card moves and nothing crosses
+                            // a border.
+                            let mut rows = Vec::new();
+                            for y in 0..height {
+                                if footer.height > 0 && y == footer.y {
+                                    continue;
+                                }
+                                for x in 0..width {
+                                    if before[(x, y)] != after[(x, y)] {
+                                        assert!(
+                                            x >= center.x + 2 && x + 2 < center.right(),
+                                            "{name} at {width}x{height}: {x},{y}"
+                                        );
+                                        if !rows.contains(&y) {
+                                            rows.push(y);
+                                        }
+                                    }
+                                }
+                            }
+                            assert!(rows.len() <= 1, "{name} at {width}x{height}: rows {rows:?}");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn the_bar_at_120x30_and_80x24_in_full() {
+        // Maren Holt's card with the bar open on Insightful, over Love.
+        let mut app = App::new();
+        react_with(&mut app, Reaction::Love);
+        shift_l(&mut app);
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.reaction_bar, Some(Reaction::Insightful));
+        let buf = buffer(&app, 80, 24);
+        let card: Vec<String> = (6..15).map(|y| text_between(&buf, y, 24, 80)).collect();
+        assert_eq!(
+            card,
+            [
+                "╭──────────────────────────────────────────────────────╮",
+                "│ Maren Holt · 2h                                      │",
+                "│ Staff Engineer at Quillfeather Systems               │",
+                "│ I'm happy to share that our team cut the CI queue    │",
+                "│ from 40 minutes to 6.                                │",
+                "│ No heroics: we cached the dependency build, sp …more │",
+                "│ 343 reactions · 3 comments                           │",
+                "│ Like  Celebrate  Support  Love  Insightful  Funny    │",
+                "╰──────────────────────────────────────────────────────╯",
+            ]
+        );
+        assert_eq!(
+            text_between(&buf, 23, 0, 80).trim(),
+            "←/→ choose  enter react  esc cancel"
+        );
+        for x in 52..56 {
+            assert_eq!(buf[(x, 13)].fg, RED, "Love is yours");
+            assert!(buf[(x, 13)].modifier.contains(Modifier::BOLD));
+        }
+        for x in 58..68 {
+            assert_eq!((buf[(x, 13)].fg, buf[(x, 13)].bg), (Color::White, BLUE));
+        }
+        // Tobias Ferreira-Lund's card starts where it always did.
+        assert!(text_between(&buf, 16, 24, 80).starts_with("│ Tobias Ferreira-Lund · 4h"));
+
+        let buf = buffer(&app, 120, 30);
+        assert_eq!(
+            text_between(&buf, 13, 24, 90),
+            format!("│ {FULL_BAR}{} │", " ".repeat(62 - 49))
+        );
+        assert_eq!(
+            text_between(&buf, 12, 24, 90).trim_end(),
+            "│ 343 reactions · 3 comments                                     │"
+        );
+        for x in 52..56 {
+            assert_eq!(buf[(x, 13)].fg, RED);
+        }
+        for x in 58..68 {
+            assert_eq!(buf[(x, 13)].bg, BLUE);
+        }
+    }
+
+    /// Maren Holt's post view with her third comment selected.
+    fn maren_third_comment() -> App {
+        let mut app = post_view(0);
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.mode, Mode::PostDetail { comment: 2 });
+        app
+    }
+
+    /// The rows of the Post card's inside, as text.
+    fn post_card_rows(buf: &Buffer, width: u16, height: u16) -> (Rect, Vec<String>) {
+        let [_, body, _] = screen_areas(Rect::new(0, 0, width, height));
+        let [_, center, _] = home_columns(body);
+        let inner = card(" Post ", true).inner(center);
+        let rows = (inner.y..inner.bottom())
+            .map(|y| text_between(buf, y, inner.x, inner.right()))
+            .collect();
+        (inner, rows)
+    }
+
+    #[test]
+    fn the_post_view_scrolls_to_an_open_bar_and_back() {
+        let closed = maren_third_comment();
+        let before = buffer(&closed, 80, 24);
+        let (_, rows) = post_card_rows(&before, 80, 24);
+        assert!(
+            !rows.iter().any(|r| r.starts_with("Like  Comment")),
+            "the action row has scrolled off: {rows:#?}"
+        );
+        assert!(rows.iter().any(|r| r.starts_with("┃ Hana Sorensen")));
+
+        let mut open = maren_third_comment();
+        shift_l(&mut open);
+        let during = buffer(&open, 80, 24);
+        let (_, rows) = post_card_rows(&during, 80, 24);
+        // Scrolled just far enough: the bar is the top row inside the card.
+        assert!(rows[0].starts_with(FULL_BAR), "{rows:#?}");
+        assert_eq!(during[(26, 4)].bg, BLUE, "Like focused");
+        assert_eq!(
+            text_between(&during, 23, 0, 80).trim(),
+            "←/→ choose  enter react  esc cancel"
+        );
+        assert_eq!(open.mode, Mode::PostDetail { comment: 2 });
+
+        // Esc: exactly as before, scroll and selected comment included.
+        press(&mut open, KeyCode::Right);
+        press(&mut open, KeyCode::Esc);
+        assert_eq!(buffer(&open, 80, 24), before);
+        assert_eq!(open.mode, Mode::PostDetail { comment: 2 });
+
+        // Enter: as before but for the action row's label. On a liked post,
+        // so switching to Celebrate leaves the count alone.
+        let liked = || {
+            let mut app = post_view(0);
+            press(&mut app, KeyCode::Char('l'));
+            press(&mut app, KeyCode::Char('j'));
+            press(&mut app, KeyCode::Char('j'));
+            app
+        };
+        for (width, height) in [(80, 24), (120, 30), (120, 40)] {
+            let before = buffer(&liked(), width, height);
+            let mut app = liked();
+            shift_l(&mut app);
+            press(&mut app, KeyCode::Right);
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(app.posts[0].reaction, Some(Reaction::Celebrate));
+            assert_eq!(app.mode, Mode::PostDetail { comment: 2 });
+            let after = buffer(&app, width, height);
+            let (inner, rows) = post_card_rows(&before, width, height);
+            let label_row = rows
+                .iter()
+                .position(|r| r.starts_with("Liked  Comment"))
+                .map(|i| inner.y + u16_of(i));
+            if (width, height) == (80, 24) {
+                assert_eq!(label_row, None, "off screen at 80x24");
+            } else if height == 40 {
+                assert!(label_row.is_some(), "on screen at 120x40");
+            }
+            for y in 0..height {
+                for x in 0..width {
+                    if Some(y) != label_row {
+                        assert_eq!(before[(x, y)], after[(x, y)], "{x},{y} at {width}x{height}");
+                    }
+                }
+            }
+            if let Some(y) = label_row {
+                assert!(
+                    text_between(&after, y, inner.x, inner.right())
+                        .starts_with("Celebrate  Comment  Repost  Send")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_post_view_still_shows_the_bar() {
+        // At 80×12 the Post card has 6 rows inside: 3 for the post and
+        // comments, 3 for the comment box.
+        let closed = maren_third_comment();
+        let mut open = maren_third_comment();
+        shift_l(&mut open);
+        let (_, rows) = post_card_rows(&buffer(&open, 80, 12), 80, 12);
+        assert!(rows[0].starts_with(FULL_BAR), "{rows:#?}");
+        assert!(
+            rows[3].starts_with("╭ Add a comment"),
+            "the box stays: {rows:#?}"
+        );
+        press(&mut open, KeyCode::Esc);
+        assert_eq!(buffer(&open, 80, 12), buffer(&closed, 80, 12));
+
+        // At 80×9 the inside is exactly the comment box's 3 rows, which would
+        // leave the post none: while the bar is open the box gives way.
+        let mut open = maren_third_comment();
+        shift_l(&mut open);
+        let (inner, rows) = post_card_rows(&buffer(&open, 80, 9), 80, 9);
+        assert_eq!(inner.height, 3);
+        assert!(rows.iter().any(|r| r.starts_with(FULL_BAR)), "{rows:#?}");
+        let (_, closed_rows) = post_card_rows(&buffer(&closed, 80, 9), 80, 9);
+        assert!(
+            closed_rows[0].starts_with("╭ Add a comment"),
+            "{closed_rows:#?}"
+        );
+        press(&mut open, KeyCode::Esc);
+        assert_eq!(buffer(&open, 80, 9), buffer(&closed, 80, 9));
+
+        // A long post with no comments at 40×12: the action row is below
+        // the rows shown, so the view scrolls down to the bar.
+        let long = || {
+            let mut app = App::new();
+            press(&mut app, KeyCode::Char('p'));
+            type_str(&mut app, &"word ".repeat(60));
+            press(&mut app, KeyCode::Enter);
+            press(&mut app, KeyCode::Enter);
+            app
+        };
+        let mut open = long();
+        shift_l(&mut open);
+        let (inner, rows) = post_card_rows(&buffer(&open, 40, 12), 40, 12);
+        let bar = bar_text(Reaction::Like, None, usize_of(inner.width));
+        assert!(rows.iter().any(|r| r.starts_with(&bar)), "{rows:#?}");
+        let (_, closed_rows) = post_card_rows(&buffer(&long(), 40, 12), 40, 12);
+        assert!(!closed_rows.iter().any(|r| r.starts_with("Like  Comment")));
+    }
+
+    #[test]
+    fn the_post_view_shows_an_open_bar_at_every_size() {
+        // A name, how to build the post view, and how far right to move the
+        // focus.
+        type Make = fn() -> App;
+        let states: [(&str, Make, usize); 6] = [
+            ("third comment, Like", maren_third_comment, 0),
+            ("first comment, Funny", || post_view(0), 5),
+            (
+                "repost's post view, Love",
+                || {
+                    let mut app = reposted(2);
+                    press(&mut app, KeyCode::Char('k'));
+                    press(&mut app, KeyCode::Enter);
+                    app
+                },
+                3,
+            ),
+            ("no comments, Celebrate", || post_view(7), 1),
+            (
+                "long post, no comments, Insightful",
+                || {
+                    let mut app = App::new();
+                    press(&mut app, KeyCode::Char('p'));
+                    type_str(&mut app, &"word ".repeat(60));
+                    press(&mut app, KeyCode::Enter);
+                    press(&mut app, KeyCode::Enter);
+                    app
+                },
+                4,
+            ),
+            (
+                "wide post, Support",
+                || {
+                    let mut app = App::new();
+                    press(&mut app, KeyCode::Char('p'));
+                    type_str(&mut app, &WIDE.repeat(8));
+                    press(&mut app, KeyCode::Enter);
+                    press(&mut app, KeyCode::Enter);
+                    app
+                },
+                2,
+            ),
+        ];
+        std::thread::scope(|scope| {
+            for &(name, make, n) in &states {
+                scope.spawn(move || {
+                    let closed = make();
+                    let mut open = make();
+                    shift_l(&mut open);
+                    for _ in 0..n {
+                        press(&mut open, KeyCode::Right);
+                    }
+                    let focus = Reaction::ALL[n];
+                    let mut escaped = make();
+                    shift_l(&mut escaped);
+                    press(&mut escaped, KeyCode::Right);
+                    press(&mut escaped, KeyCode::Esc);
+                    // One terminal per app: ratatui's diff skips the cell
+                    // after a wide character, so a terminal shared between
+                    // apps can keep a stale cell there.
+                    let terminal = || {
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible")
+                    };
+                    let mut terminals = [terminal(), terminal(), terminal()];
+                    let mut draw_at = |i: usize, app: &App, width, height| {
+                        let terminal = &mut terminals[i];
+                        terminal.backend_mut().resize(width, height);
+                        terminal
+                            .draw(|f| draw(f, app))
+                            .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                        terminal.backend().buffer().clone()
+                    };
+                    for width in 1..=140 {
+                        for height in 1..=40 {
+                            let before = draw_at(0, &closed, width, height);
+                            let after = draw_at(1, &open, width, height);
+                            assert_eq!(
+                                draw_at(2, &escaped, width, height),
+                                before,
+                                "{name} at {width}x{height}: Esc puts it back"
+                            );
+                            let [_, body, footer] = screen_areas(Rect::new(0, 0, width, height));
+                            let [_, center, _] = home_columns(body);
+                            let inside = card(" Post ", true).inner(center);
+                            // Only the card's inside and the footer change.
+                            for y in 0..height {
+                                if footer.height > 0 && y == footer.y {
+                                    continue;
+                                }
+                                for x in 0..width {
+                                    if before[(x, y)] != after[(x, y)] {
+                                        assert!(
+                                            x > center.x
+                                                && x + 1 < center.right()
+                                                && y > center.y
+                                                && y + 1 < center.bottom(),
+                                            "{name} at {width}x{height}: {x},{y}"
+                                        );
+                                    }
+                                }
+                            }
+                            // The bar is on screen whenever the card has a
+                            // row inside.
+                            let bar = bar_text(focus, None, usize_of(inside.width));
+                            if inside.height > 0 && !bar.is_empty() {
+                                let (_, rows) = post_card_rows(&after, width, height);
+                                assert!(
+                                    rows.iter().any(|r| r.starts_with(&bar)),
+                                    "{name} at {width}x{height}: no {bar:?} in {rows:#?}"
+                                );
                             }
                         }
                     }
