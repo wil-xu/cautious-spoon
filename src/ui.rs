@@ -532,6 +532,10 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
     if app.reaction_bar.is_some() {
         return vec![("←/→", "choose"), ("enter", "react"), ("esc", "cancel")];
     }
+    if app.remove_confirm.is_some() {
+        // After the question, which `render_footer` draws (`confirm_question`).
+        return vec![("y", "remove"), ("n", "cancel")];
+    }
     if let Some(page) = &app.profile_page {
         return profile_hints(app, page);
     }
@@ -700,7 +704,8 @@ fn post_view_hints(app: &App, comment: usize) -> Vec<(&'static str, &'static str
 }
 
 /// A profile's hints: `j/k posts` only with posts to move between, `enter
-/// open` only with a post to open, then just the action its top card offers.
+/// open` only with a post to open, then just the action its top card offers,
+/// with `x remove` after `m message` for a connection.
 fn profile_hints(app: &App, page: &ProfilePage) -> Vec<(&'static str, &'static str)> {
     let posts = app.activity(page.name).len();
     let mut hints = Vec::new();
@@ -717,7 +722,7 @@ fn profile_hints(app: &App, page: &ProfilePage) -> Vec<(&'static str, &'static s
         }
         Some(ProfileAction::Suggestion(_)) => hints.push(("c", "connect")),
         Some(ProfileAction::Message(_) | ProfileAction::NewMessage) => {
-            hints.push(("m", "message"));
+            hints.extend([("m", "message"), ("x", "remove")]);
         }
         None => {}
     }
@@ -738,13 +743,27 @@ fn hints_line(hints: &[(&'static str, &'static str)]) -> Line<'static> {
     Line::from(spans)
 }
 
+/// The remove confirm's question, `Remove Maren Holt as a connection?`,
+/// which the footer shows in the toast style before its hints.
+fn confirm_question(name: &str) -> String {
+    format!("Remove {name} as a connection?")
+}
+
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
-    let line = match app.status {
-        Some(status) => Line::from(Span::styled(
-            format!(" {status} "),
+    let toast = |text: &str| {
+        Span::styled(
+            format!(" {text} "),
             Style::new().fg(Color::White).bg(BLUE).bold(),
-        )),
-        None => hints_line(&hints(app)),
+        )
+    };
+    let line = match (app.status, app.remove_confirm) {
+        (Some(status), _) => Line::from(toast(status)),
+        (None, Some(name)) => {
+            let mut spans = vec![toast(&confirm_question(name))];
+            spans.extend(hints_line(&hints(app)).spans);
+            Line::from(spans)
+        }
+        (None, None) => hints_line(&hints(app)),
     };
     frame.render_widget(line, area);
 }
@@ -2825,6 +2844,22 @@ mod tests {
                 app
             }),
             ("profile me", own_profile(&["hello", "Second post"])),
+            ("profile removed", {
+                let mut app = at(&[KeyCode::Char('v')], "xy");
+                app.status = None;
+                app
+            }),
+            ("notifications casey removed", {
+                let mut app = App::new();
+                app.profile_page = Some(ProfilePage {
+                    name: "Casey Lindqvist",
+                    post: 0,
+                });
+                type_str(&mut app, "xy");
+                press(&mut app, KeyCode::Esc);
+                type_str(&mut app, "5jjjj");
+                app
+            }),
             (
                 "search over profile",
                 at(&[KeyCode::Char('v'), KeyCode::Char('/')], "maren"),
@@ -4133,7 +4168,7 @@ mod tests {
                 seen.push(set);
             }
         }
-        assert_eq!(seen.len(), 32, "every hint set was checked");
+        assert_eq!(seen.len(), 33, "every hint set was checked");
     }
 
     fn header_row(app: &App, width: u16, height: u16) -> String {
@@ -6327,7 +6362,7 @@ mod tests {
                     press(&mut app, KeyCode::Char('v'));
                     app
                 },
-                "enter open  m message  esc back  1-5 tabs  q quit",
+                "enter open  m message  x remove  esc back  1-5 tabs  q quit",
             ),
             (
                 own_profile(&["hello"]),
@@ -6390,11 +6425,14 @@ mod tests {
             ("Noor Haddad", "", "a accept  x ignore  "),
             ("Amara Lindgren", "", "c connect  "),
             ("Amara Lindgren", "c", "c withdraw  "),
-            ("Maren Holt", "", "m message  "),
-            ("Tobias Ferreira-Lund", "", "m message  "),
-            ("Noor Haddad", "a", "m message  "),
+            ("Maren Holt", "", "m message  x remove  "),
+            ("Tobias Ferreira-Lund", "", "m message  x remove  "),
+            ("Noor Haddad", "a", "m message  x remove  "),
             ("Noor Haddad", "x", ""),
             ("Jordan Vale", "", ""),
+            // A connection removed (`x`, `y`) is a suggestion again.
+            ("Maren Holt", "xy", "c connect  "),
+            ("Noor Haddad", "axy", "c connect  "),
         ];
         for (name, keys, action) in people {
             for (posts, moves) in [(0, ""), (1, "enter open  "), (2, "j/k posts  enter open  ")] {
@@ -6406,10 +6444,17 @@ mod tests {
                     want,
                     "{name} {keys:?} with {posts} posts"
                 );
-                assert!(hints_line(&hints(&app)).width() <= 71, "{want}");
+                assert!(hints_line(&hints(&app)).width() <= 72, "{want}");
             }
         }
-        // The widest a profile footer gets.
+        // The widest a profile footer gets: a connection with two posts,
+        // one column wider than an invitation with two.
+        let app = profile_with_posts("Maren Holt", 2, "");
+        assert_eq!(
+            footer_at_80(&app),
+            "j/k posts  enter open  m message  x remove  esc back  1-5 tabs  q quit"
+        );
+        assert_eq!(hints_line(&hints(&app)).width(), 72);
         let app = profile_with_posts("Noor Haddad", 2, "");
         assert_eq!(hints_line(&hints(&app)).width(), 71);
     }
@@ -6526,22 +6571,32 @@ mod tests {
                     press(&mut app, KeyCode::Char('v'));
                     app
                 }),
-                &['j', 'k', 'a', 'x', 'c'],
+                &['j', 'k', 'a', 'c'],
             ),
             (
                 "Maren, 2 posts",
                 Box::new(|| profile_with_posts("Maren Holt", 2, "")),
-                &['a', 'x', 'c'],
+                &['a', 'c'],
             ),
             (
                 "Tobias",
                 Box::new(|| profile_with_posts("Tobias Ferreira-Lund", 0, "")),
-                &['j', 'k', '\n', 'a', 'x', 'c'],
+                &['j', 'k', '\n', 'a', 'c'],
             ),
             (
                 "Noor accepted",
                 Box::new(|| network_profile(0, "a")),
-                &['j', 'k', '\n', 'a', 'x', 'c'],
+                &['j', 'k', '\n', 'a', 'c'],
+            ),
+            (
+                "Maren, removing",
+                Box::new(|| profile_with_posts("Maren Holt", 1, "x")),
+                &[],
+            ),
+            (
+                "Maren, removed",
+                Box::new(|| profile_with_posts("Maren Holt", 1, "xy")),
+                &['j', 'k', 'a', 'x', 'm'],
             ),
             (
                 "you, 3 posts",
@@ -7759,7 +7814,7 @@ mod tests {
         press(&mut app, KeyCode::Char('v'));
         assert_eq!(
             footer_at_80(&app),
-            "enter open  m message  esc back  1-5 tabs  q quit"
+            "enter open  m message  x remove  esc back  1-5 tabs  q quit"
         );
     }
 
@@ -7792,7 +7847,7 @@ mod tests {
             ),
             (
                 network_profile(1, "a"),
-                "m message  esc back  1-5 tabs  q quit",
+                "m message  x remove  esc back  1-5 tabs  q quit",
             ),
         ];
         for (mut app, want) in cases {
@@ -9044,6 +9099,300 @@ mod tests {
                                     rows.iter().any(|r| r.starts_with(&bar)),
                                     "{name} at {width}x{height}: no {bar:?} in {rows:#?}"
                                 );
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- Removing a connection
+
+    /// Maren Holt's profile from the feed, after `keys`.
+    fn maren_after(keys: &str) -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('v'));
+        type_str(&mut app, keys);
+        app
+    }
+
+    /// The number after `label` on the row that first shows it.
+    fn number_after(s: &str, label: &str) -> String {
+        let line = s
+            .lines()
+            .find(|l| l.contains(label))
+            .unwrap_or_else(|| panic!("missing {label:?} in:\n{s}"));
+        line[line.find(label).expect("just found") + label.len()..]
+            .trim_start()
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .expect("split yields at least one item")
+            .to_owned()
+    }
+
+    /// Every row but the last (the footer), as text.
+    fn above_footer(app: &App, width: u16, height: u16) -> Vec<String> {
+        let s = screen(app, width, height);
+        let mut rows: Vec<String> = s.lines().map(str::to_owned).collect();
+        rows.pop();
+        rows
+    }
+
+    #[test]
+    fn the_remove_confirm_footer_is_the_question_then_its_hints() {
+        let closed = maren_after("");
+        let app = maren_after("x");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let buf = buffer(&app, width, height);
+            let y = height - 1;
+            let question = " Remove Maren Holt as a connection? ";
+            let hints = " y remove  n cancel ";
+            let row = text_between(&buf, y, 0, width);
+            assert_eq!(
+                row.trim_end(),
+                format!("{question}{hints}").trim_end(),
+                "{width}x{height}"
+            );
+            let q = u16::try_from(question.len()).expect("short");
+            // The question in the toast style.
+            for x in 0..q {
+                let cell = &buf[(x, y)];
+                assert_eq!(
+                    (cell.fg, cell.bg),
+                    (Color::White, BLUE),
+                    "{width}x{height} {x}"
+                );
+                assert!(cell.modifier.contains(Modifier::BOLD), "{x}");
+            }
+            // Then the hints, styled as every footer's.
+            let want = hints_line(&[("y", "remove"), ("n", "cancel")]);
+            let mut x = q;
+            for span in &want.spans {
+                for ch in span.content.chars() {
+                    let cell = &buf[(x, y)];
+                    assert_eq!(cell.symbol(), ch.to_string(), "{x}");
+                    assert_eq!(cell.fg, span.style.fg.expect("colored"), "{x}");
+                    assert_ne!(cell.bg, BLUE, "{x}: not in the toast");
+                    x += 1;
+                }
+            }
+            // The rest of the screen is the profile as it was.
+            assert_eq!(
+                above_footer(&app, width, height),
+                above_footer(&closed, width, height),
+                "{width}x{height}"
+            );
+            assert!(
+                screen(&app, width, height).contains("Maren Holt · 1st"),
+                "{width}x{height}"
+            );
+        }
+        // n, and Esc, give back the profile's footer.
+        for keys in ["xn", "x\u{1b}"] {
+            let mut app = maren_after("");
+            for ch in keys.chars() {
+                press(
+                    &mut app,
+                    if ch == '\u{1b}' {
+                        KeyCode::Esc
+                    } else {
+                        KeyCode::Char(ch)
+                    },
+                );
+            }
+            assert_eq!(screen(&app, 120, 30), screen(&closed, 120, 30), "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn every_remove_confirm_footer_fits_80_columns() {
+        // Everyone who can be removed: the nine seed connections and the
+        // three invitations once accepted.
+        let mut widest = (0, String::new());
+        let app = App::new();
+        let mut removable: Vec<(&'static str, &str)> = app
+            .members
+            .iter()
+            .filter(|m| m.connected)
+            .map(|m| (m.name, ""))
+            .collect();
+        assert_eq!(removable.len(), 9);
+        for p in &app.invitations {
+            removable.push((p.name, "a"));
+        }
+        for (name, keys) in removable {
+            let mut app = App::new();
+            app.profile_page = Some(ProfilePage { name, post: 0 });
+            type_str(&mut app, keys);
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(app.remove_confirm, Some(name));
+            let footer = footer_at_80(&app);
+            assert_eq!(
+                footer,
+                format!("Remove {name} as a connection?  y remove  n cancel"),
+            );
+            let width = width_of(&confirm_question(name)) + 2 + hints_line(&hints(&app)).width();
+            assert!(width <= 80, "{name}: {width}");
+            assert_single_width("confirm", &confirm_question(name));
+            if width > widest.0 {
+                widest = (width, footer);
+            }
+        }
+        assert_eq!(
+            widest,
+            (
+                66,
+                "Remove Tobias Ferreira-Lund as a connection?  y remove  n cancel".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn y_shows_the_removed_connection_as_a_suggestion() {
+        let mut app = maren_after("xy");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let s = screen(&app, width, height);
+            assert!(s.contains("Maren Holt · 2nd"), "{s}");
+            assert!(s.contains("+ Connect"), "{s}");
+            assert!(!s.contains(" Message "), "{s}");
+            assert!(
+                s.lines()
+                    .last()
+                    .expect("rows")
+                    .starts_with(" Connection removed ")
+            );
+            // The same Activity post, selected.
+            assert!(s.contains("▌I'm happy to share"), "{s}");
+        }
+        // `+ Connect` where ` Message ` was, on the name row.
+        let before = screen(&maren_after(""), 120, 30);
+        let after = screen(&app, 120, 30);
+        let row = |s: &str| s.lines().nth(4).expect("the name row").to_owned();
+        // The column just past `needle` on `row`.
+        let end = |row: &str, needle: &str| {
+            row.find(needle)
+                .map(|b| row[..b].chars().count() + needle.chars().count())
+        };
+        let connect = row(&after);
+        assert!(connect.contains("Maren Holt · 2nd"), "{connect}");
+        assert!(!connect.contains(" Message "), "{connect}");
+        // Both end in the same column, right-aligned on the name row.
+        assert_eq!(end(&row(&before), " Message "), Some(118));
+        assert_eq!(end(&connect, "+ Connect"), Some(118));
+        app.status = None;
+        assert_eq!(
+            footer_at_80(&app),
+            "enter open  c connect  esc back  1-5 tabs  q quit"
+        );
+        press(&mut app, KeyCode::Char('c'));
+        assert!(screen(&app, 120, 30).contains("◷ Pending"));
+
+        // 311 on the Home card, the My Network card and your own profile.
+        let mut app = maren_after("xy");
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(number_after(&screen(&app, 120, 30), "Connections"), "311");
+        press(&mut app, KeyCode::Char('2'));
+        assert_eq!(number_after(&screen(&app, 120, 30), "Connections"), "311");
+        let s = screen(&app, 120, 30);
+        assert!(s.contains("People you may know"), "{s}");
+        // She is the last suggestion on My Network, with `+ Connect`.
+        for _ in 0..7 {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        assert_eq!(app.network_sel, 7);
+        let s = screen(&app, 120, 40);
+        let maren = s
+            .lines()
+            .find(|l| l.contains("▌Maren Holt"))
+            .unwrap_or_else(|| panic!("{s}"));
+        assert!(maren.contains("+ Connect"), "{maren}");
+        app.profile_page = Some(ProfilePage {
+            name: "Jordan Vale",
+            post: 0,
+        });
+        assert!(screen(&app, 120, 30).contains("311 connections"));
+    }
+
+    #[test]
+    fn a_removed_message_target_reads_enter_view() {
+        let mut app = App::new();
+        app.profile_page = Some(ProfilePage {
+            name: "Casey Lindqvist",
+            post: 0,
+        });
+        type_str(&mut app, "xy");
+        press(&mut app, KeyCode::Esc);
+        type_str(&mut app, "5jjjj");
+        assert_eq!(app.notif_sel, 4);
+        assert_eq!(
+            footer_at_80(&app),
+            "j/k move  enter view  x delete  tab next  1-5 tabs  q quit"
+        );
+        press(&mut app, KeyCode::Enter);
+        let s = screen(&app, 120, 30);
+        assert!(s.contains("Casey Lindqvist · 2nd"), "{s}");
+        assert!(s.contains("+ Connect"), "{s}");
+    }
+
+    #[test]
+    fn the_remove_confirm_renders_at_every_size() {
+        // From the feed and over Notifications, and an accepted invitation's.
+        let states: Vec<(&str, App, App)> = vec![
+            ("maren", maren_after("x"), maren_after("")),
+            (
+                "over notifications",
+                notifications_after("jj\nx"),
+                notifications_after("jj\n"),
+            ),
+            ("accepted", network_profile(0, "ax"), {
+                let mut app = network_profile(0, "a");
+                app.status = None;
+                app
+            }),
+        ];
+        for (name, app, _) in &states {
+            assert!(app.remove_confirm.is_some(), "{name}");
+        }
+        std::thread::scope(|scope| {
+            for (name, app, closed) in &states {
+                scope.spawn(move || {
+                    let mut open =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    let mut shut =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    for width in 1..=140 {
+                        for height in 1..=40 {
+                            open.backend_mut().resize(width, height);
+                            shut.backend_mut().resize(width, height);
+                            open.draw(|f| draw(f, app))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            shut.draw(|f| draw(f, closed))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            // Only the footer differs: every card keeps its
+                            // border exactly as the profile draws it.
+                            let (a, b) = (open.backend().buffer(), shut.backend().buffer());
+                            for y in 0..height.saturating_sub(1) {
+                                for x in 0..width {
+                                    assert_eq!(
+                                        a[(x, y)],
+                                        b[(x, y)],
+                                        "{name} at {width}x{height}: ({x}, {y})"
+                                    );
+                                }
+                            }
+                            let footer = text_between(a, height - 1, 0, width);
+                            assert_eq!(width_of(&footer), usize_of(width), "{name}");
+                            assert!(
+                                format!(
+                                    " {}  y remove  n cancel ",
+                                    confirm_question(app.remove_confirm.expect("open"))
+                                )
+                                .starts_with(footer.trim_end()),
+                                "{name} at {width}x{height}: {footer:?}"
+                            );
+                            for cell in a.content() {
+                                assert!(Span::raw(cell.symbol()).width() <= 1, "{name}");
                             }
                         }
                     }

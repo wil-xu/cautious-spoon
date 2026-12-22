@@ -133,7 +133,7 @@ pub(crate) struct Member {
     /// Newest first. The first is the current role, matching the headline.
     pub experience: Vec<Role>,
     /// One of your connections ("1st"), or not ("2nd"). Accepting their
-    /// invitation sets it.
+    /// invitation sets it, and removing them as a connection clears it.
     pub connected: bool,
 }
 
@@ -189,7 +189,8 @@ pub(crate) enum Target {
     /// A profile page: a member's, by name, or yours (`YOU`).
     Profile(&'static str),
     /// A message to `name`, a connection, with `draft` already in the reply
-    /// box.
+    /// box. Once they are no longer a connection, `App::notification_target`
+    /// opens their profile instead.
     Message {
         name: &'static str,
         draft: &'static str,

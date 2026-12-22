@@ -455,6 +455,9 @@ pub(crate) struct App {
     pub reaction_bar: Option<Reaction>,
     /// `Some` while a profile page is open over the current tab and mode.
     pub profile_page: Option<ProfilePage>,
+    /// `Some(name)` while the "Remove … as a connection?" confirm is open
+    /// over `name`'s profile, the open one. Takes every key but Ctrl-C.
+    pub remove_confirm: Option<&'static str>,
     pub status: Option<&'static str>,
     pub should_quit: bool,
 }
@@ -500,6 +503,7 @@ impl App {
             new_message: None,
             reaction_bar: None,
             profile_page: None,
+            remove_confirm: None,
             status: None,
             should_quit: false,
         }
@@ -663,13 +667,14 @@ impl App {
     }
 
     /// Whether `name` is your connection now. Never you.
-    fn is_connection(&self, name: &str) -> bool {
+    pub(crate) fn is_connection(&self, name: &str) -> bool {
         self.member(name).is_some_and(|m| m.connected)
     }
 
     /// What `name`'s top card offers: their invitation, the suggestion to
-    /// connect, your conversation, or, for a connection you've never
-    /// messaged, a new one. Nothing for you.
+    /// connect, or, for a connection, your conversation or a new one.
+    /// Nothing for you, or for anyone else who isn't a connection, even with
+    /// a conversation: only a connection can be messaged.
     pub(crate) fn profile_action(&self, name: &str) -> Option<ProfileAction> {
         if name == self.profile.name {
             return None;
@@ -677,12 +682,10 @@ impl App {
         match self.network_item_of(name) {
             Some(NetworkItem::Invitation(i)) => Some(ProfileAction::Invitation(i)),
             Some(NetworkItem::Suggestion(i)) => Some(ProfileAction::Suggestion(i)),
-            None => match self.conversation_of(name) {
-                Some(chat) => Some(ProfileAction::Message(chat)),
-                None => self
-                    .is_connection(name)
-                    .then_some(ProfileAction::NewMessage),
-            },
+            None => self.is_connection(name).then(|| {
+                self.conversation_of(name)
+                    .map_or(ProfileAction::NewMessage, ProfileAction::Message)
+            }),
         }
     }
 
@@ -765,10 +768,18 @@ impl App {
             .collect()
     }
 
-    /// The selected notification's target: what `Enter` on Notifications
-    /// opens. `None` on one about nothing, or with no notifications.
+    /// The selected notification's target as it stands now: what `Enter`
+    /// on Notifications opens, and what its footer names. The seed's target,
+    /// except that a message to someone who is no longer a connection opens
+    /// their profile instead, since they can't be messaged. `None` on one
+    /// about nothing, or with no notifications.
     pub(crate) fn notification_target(&self) -> Option<Target> {
-        self.notifications.get(self.notif_sel)?.target
+        match self.notifications.get(self.notif_sel)?.target? {
+            Target::Message { name, .. } if !self.is_connection(name) => {
+                Some(Target::Profile(name))
+            }
+            target => Some(target),
+        }
     }
 
     fn network_len(&self) -> usize {
@@ -848,6 +859,10 @@ impl App {
         }
         if let Some(focus) = self.reaction_bar {
             self.on_reaction_key(key, focus);
+            return;
+        }
+        if let Some(name) = self.remove_confirm {
+            self.on_remove_confirm_key(key, name);
             return;
         }
         if self.profile_page.is_some() {
@@ -946,17 +961,21 @@ impl App {
         self.open_conversation();
     }
 
-    /// Messaging with a thread for `name` open and the reply box focused:
-    /// your conversation with them, opened as Enter on it opens it, or, for a
-    /// connection you have no conversation with, an empty thread
-    /// (`new_chat`) that the first message turns into one. Anyone else (an
-    /// invitation, a suggestion, you) gets nothing. What `Enter` in the New
-    /// message picker, `m` on a profile and `Enter` on a notification that
-    /// is a message (which then prefills the reply box) do.
+    /// Messaging with a thread for `name`, a connection, open and the reply
+    /// box focused: your conversation with them, opened as Enter on it opens
+    /// it, or, with none, an empty thread (`new_chat`) that the first
+    /// message turns into one. Anyone else (an invitation, a suggestion, a
+    /// removed connection even with a conversation, you) gets nothing. What
+    /// `Enter` in the New message picker, `m` on a profile and `Enter` on a
+    /// notification that is a message (which then prefills the reply box)
+    /// do.
     fn message(&mut self, name: &'static str) {
+        if !self.is_connection(name) {
+            return;
+        }
         if let Some(chat) = self.conversation_of(name) {
             self.go_to_conversation(chat);
-        } else if self.is_connection(name) {
+        } else {
             self.set_tab(Tab::Messaging);
             self.reply.clear();
             self.new_chat = Some(name);
@@ -973,7 +992,9 @@ impl App {
     }
 
     /// Keys on a profile page. Like the browse keys, except that `j`/`k` move
-    /// through Activity, and `a`, `x`, `c` and `m` act on the person.
+    /// through Activity, and `a`, `x`, `c` and `m` act on the person. `x` on
+    /// a connection asks first (`remove_confirm`); on an invitation it
+    /// ignores it.
     fn on_profile_key(&mut self, code: KeyCode) {
         let Some(page) = self.profile_page else {
             return;
@@ -1000,12 +1021,66 @@ impl App {
                     self.go_to_post(i, Mode::PostDetail { comment: 0 });
                 }
             }
+            KeyCode::Char('x') if self.is_connection(page.name) => {
+                self.remove_confirm = Some(page.name);
+            }
             KeyCode::Char('a' | 'x' | 'c') => {
                 self.act_on_network_item(code, self.network_item_of(page.name));
             }
             KeyCode::Char('m') => self.message(page.name),
             _ => {}
         }
+    }
+
+    /// Keys in the "Remove `name` as a connection?" confirm, open over their
+    /// profile. `y` removes them, `n` and `Esc` close it and change nothing.
+    /// Every other key, and every Ctrl- or Alt-modified one, does nothing,
+    /// so the profile underneath stays exactly as it was.
+    fn on_remove_confirm_key(&mut self, key: KeyEvent, name: &'static str) {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return;
+        }
+        match key.code {
+            KeyCode::Char('y') => {
+                self.remove_confirm = None;
+                self.remove_connection(name);
+            }
+            KeyCode::Char('n') | KeyCode::Esc => self.remove_confirm = None,
+            _ => {}
+        }
+    }
+
+    /// Removes `name` from your connections, as LinkedIn's "Remove
+    /// connection" does: they aren't told, they become 2nd-degree, your
+    /// count drops by one, and they join the end of "People you may know"
+    /// (not pending), so their profile offers `+ Connect` again. Appending
+    /// leaves every My Network row where it was, so `network_sel` stays on
+    /// the same row. A conversation with them stays, but `message` no longer
+    /// starts or opens one from their profile, a picker or a notification.
+    fn remove_connection(&mut self, name: &'static str) {
+        let Some(m) = self.members.iter_mut().find(|m| m.name == name) else {
+            return;
+        };
+        if !m.connected {
+            return;
+        }
+        m.connected = false;
+        let person = Person {
+            name: m.name,
+            headline: m.headline,
+            mutual: m.mutual,
+        };
+        self.profile.connections = self.profile.connections.saturating_sub(1);
+        if self.network_item_of(name).is_none() {
+            self.suggestions.push(Suggestion {
+                person,
+                pending: false,
+            });
+        }
+        self.status = Some("Connection removed");
     }
 
     fn on_home_key(&mut self, code: KeyCode) {
@@ -4414,7 +4489,6 @@ mod tests {
             KeyCode::Char('s'),
             KeyCode::Char('p'),
             KeyCode::Char('c'),
-            KeyCode::Char('x'),
             KeyCode::Char('a'),
             KeyCode::Char('e'),
             KeyCode::Char('v'),
@@ -4422,6 +4496,7 @@ mod tests {
             KeyCode::Char('K'),
             KeyCode::Backspace,
         ] {
+            // (`x` asks to remove her: see `x_on_a_connections_profile_asks_first`.)
             press(&mut app, code);
             assert_eq!(world(&app), before, "{code:?}");
             assert_eq!(viewing(&app), Some("Maren Holt"), "{code:?}");
@@ -4490,14 +4565,17 @@ mod tests {
             Some(ProfileAction::NewMessage)
         );
 
-        // No longer an invitation: a, x and c do nothing, without a toast.
+        // No longer an invitation: a and c do nothing, without a toast. (x,
+        // on a connection, asks to remove him: see
+        // `an_invitation_accepted_then_removed_is_a_suggestion`.)
         let after = world(&app);
-        for ch in ['a', 'x', 'c'] {
+        for ch in ['a', 'c'] {
             press(&mut app, KeyCode::Char(ch));
             assert_eq!(world(&app), after, "{ch}");
             assert!(app.status.is_none(), "{ch}");
             assert_eq!(viewing(&app), Some("Baptiste Moreau"));
         }
+        assert_eq!(app.remove_confirm, None);
 
         // The same as `a` on the row in My Network, selection included.
         press(&mut app, KeyCode::Esc);
@@ -4597,16 +4675,18 @@ mod tests {
         assert_eq!(world(&app), before);
         assert!(app.status.is_none());
 
-        // On a connection's profile none of them do anything.
+        // On a connection's profile a and c do nothing, and x only asks
+        // first (the confirm), changing nothing yet.
         let mut app = App::new();
         press(&mut app, KeyCode::Char('v'));
         let before = world(&app);
-        for ch in ['a', 'x', 'c'] {
+        for ch in ['a', 'c', 'x'] {
             press(&mut app, KeyCode::Char(ch));
             assert_eq!(world(&app), before, "{ch}");
             assert!(app.status.is_none(), "{ch}");
             assert_eq!(viewing(&app), Some("Maren Holt"));
         }
+        assert_eq!(app.remove_confirm, Some("Maren Holt"));
     }
 
     #[test]
@@ -7491,5 +7571,521 @@ mod tests {
                 .map(|p| p.query.text().to_owned())
                 .unwrap_or_default()
         });
+    }
+
+    // ------------------------------------------------------------ Removing a connection
+
+    const MAREN: &str = "Maren Holt";
+
+    /// Maren Holt's profile from the feed, the first post's author.
+    fn maren_profile() -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('v'));
+        assert_eq!(viewing(&app), Some(MAREN));
+        app
+    }
+
+    fn ctrl(app: &mut App, code: KeyCode) {
+        app.on_key(KeyEvent::new(code, KeyModifiers::CONTROL));
+    }
+
+    fn suggestion_names(app: &App) -> Vec<&'static str> {
+        app.suggestions.iter().map(|s| s.person.name).collect()
+    }
+
+    /// The seed invariants from "Data model", on the current state: one
+    /// member per person shown, every headline the member's, every
+    /// invitation's and suggestion's mutual count the member's, nobody both
+    /// on My Network and a connection, and nobody on it twice.
+    fn assert_one_member_per_person(app: &App) {
+        for (place, name, headline) in people_shown(app) {
+            if name == app.profile.name {
+                continue;
+            }
+            let profiles: Vec<&Member> = app.members.iter().filter(|m| m.name == name).collect();
+            assert_eq!(profiles.len(), 1, "{place} {name}: exactly one profile");
+            assert_eq!(profiles[0].headline, headline, "{place} {name}");
+        }
+        let mut on_network = Vec::new();
+        for p in app
+            .invitations
+            .iter()
+            .chain(app.suggestions.iter().map(|s| &s.person))
+        {
+            let m = app.member(p.name).expect("has a profile");
+            assert_eq!(m.mutual, p.mutual, "{}", p.name);
+            assert_eq!(app.degree(p.name), Some(Degree::Second), "{}", p.name);
+            assert!(!on_network.contains(&p.name), "{} twice", p.name);
+            on_network.push(p.name);
+        }
+    }
+
+    #[test]
+    fn x_on_a_connections_profile_asks_first() {
+        let mut app = maren_profile();
+        let before = world(&app);
+        let suggestions = suggestion_names(&app);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.remove_confirm, Some(MAREN));
+        assert_eq!(world(&app), before, "nothing changes yet");
+        assert_eq!(suggestion_names(&app), suggestions);
+        assert_eq!(
+            app.profile_page,
+            Some(ProfilePage {
+                name: MAREN,
+                post: 0
+            })
+        );
+        assert_eq!(app.degree(MAREN), Some(Degree::First));
+        assert_eq!(app.profile.connections, 312);
+        assert_eq!(app.profile_action(MAREN), Some(ProfileAction::Message(0)));
+        assert!(app.status.is_none(), "no toast");
+    }
+
+    #[test]
+    fn y_removes_the_connection_and_keeps_the_profile_open() {
+        let mut app = maren_profile();
+        // A second post of hers, selected, to show the selection stays.
+        app.posts[1].author = MAREN;
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(
+            app.profile_page,
+            Some(ProfilePage {
+                name: MAREN,
+                post: 1
+            })
+        );
+        let snap = snapshot(&app);
+        let invitations: Vec<&str> = app.invitations.iter().map(|p| p.name).collect();
+        let seed_suggestions = app.suggestions.clone();
+        let conversations = messages(&app);
+        let posts: Vec<_> = app
+            .posts
+            .iter()
+            .map(|p| (p.author, p.reactions, p.reaction, p.comments.len()))
+            .collect();
+
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.remove_confirm, None, "the confirm closes");
+        assert_eq!(app.status, Some("Connection removed"));
+        assert_eq!(
+            app.profile_page,
+            Some(ProfilePage {
+                name: MAREN,
+                post: 1
+            })
+        );
+        assert_eq!(app.degree(MAREN), Some(Degree::Second));
+        assert!(!app.is_connection(MAREN));
+        assert_eq!(app.profile.connections, 311);
+
+        // The last suggestion, not pending, with her headline and mutuals.
+        let member = app.member(MAREN).expect("still a member").clone();
+        assert_eq!(app.suggestions.len(), 5);
+        let last = &app.suggestions[4];
+        assert_eq!(
+            (last.person.name, last.person.headline, last.person.mutual),
+            (MAREN, member.headline, member.mutual)
+        );
+        assert_eq!(member.mutual, 38, "her mutual count doesn't change");
+        assert!(!last.pending);
+        for (old, new) in seed_suggestions.iter().zip(&app.suggestions) {
+            assert_eq!(
+                (old.person.name, old.pending),
+                (new.person.name, new.pending)
+            );
+        }
+        assert_eq!(
+            app.profile_action(MAREN),
+            Some(ProfileAction::Suggestion(4))
+        );
+
+        // Nothing else: tab, mode, selections (network_sel too), invitations,
+        // conversations, posts, reactions and comments.
+        assert_eq!(snapshot(&app), snap);
+        assert_eq!(
+            app.invitations.iter().map(|p| p.name).collect::<Vec<_>>(),
+            invitations
+        );
+        assert_eq!(messages(&app), conversations);
+        let after: Vec<_> = app
+            .posts
+            .iter()
+            .map(|p| (p.author, p.reactions, p.reaction, p.comments.len()))
+            .collect();
+        assert_eq!(after, posts);
+
+        // The seed invariants still hold (on an untouched seed this time).
+        let mut app = maren_profile();
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_one_member_per_person(&app);
+        assert_eq!(app.members.len(), 16);
+    }
+
+    #[test]
+    fn removing_keeps_the_my_network_selection_on_its_row() {
+        // Opened from My Network on the third suggestion, then Maren removed
+        // over it via search: the row under the cursor is still Saoirse.
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('2'));
+        for _ in 0..5 {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        assert_eq!(app.network_item(), Some(NetworkItem::Suggestion(2)));
+        app.profile_page = Some(ProfilePage {
+            name: MAREN,
+            post: 0,
+        });
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(viewing(&app), None);
+        assert_eq!(app.network_sel, 5);
+        assert_eq!(app.network_item(), Some(NetworkItem::Suggestion(2)));
+        assert_eq!(app.suggestions[2].person.name, "Saoirse Kimura");
+    }
+
+    #[test]
+    fn n_and_esc_close_the_confirm_and_change_nothing() {
+        for code in [KeyCode::Char('n'), KeyCode::Esc] {
+            let mut app = maren_profile();
+            let before = world(&app);
+            let suggestions = suggestion_names(&app);
+            press(&mut app, KeyCode::Char('x'));
+            press(&mut app, code);
+            assert_eq!(app.remove_confirm, None, "{code:?}");
+            assert_eq!(world(&app), before, "{code:?}");
+            assert_eq!(suggestion_names(&app), suggestions, "{code:?}");
+            assert_eq!(
+                app.profile_page,
+                Some(ProfilePage {
+                    name: MAREN,
+                    post: 0
+                }),
+                "{code:?}: the profile stays open"
+            );
+            assert_eq!(app.degree(MAREN), Some(Degree::First), "{code:?}");
+            assert!(app.status.is_none(), "{code:?}: no toast");
+            // Asking again works, and the profile keys are back.
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(app.remove_confirm, Some(MAREN), "{code:?}");
+            press(&mut app, code);
+            press(&mut app, KeyCode::Esc);
+            assert_eq!(viewing(&app), None, "{code:?}: Esc closes the profile now");
+        }
+    }
+
+    #[test]
+    fn the_confirm_swallows_every_other_key() {
+        let mut app = maren_profile();
+        app.reply = TextField::from("half a reply");
+        press(&mut app, KeyCode::Char('x'));
+        let before = world(&app);
+        let plain = [
+            KeyCode::Char('q'),
+            KeyCode::Char('x'),
+            KeyCode::Char('m'),
+            KeyCode::Char('c'),
+            KeyCode::Char('a'),
+            KeyCode::Char('j'),
+            KeyCode::Char('k'),
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Enter,
+            KeyCode::Char('/'),
+            KeyCode::Char('1'),
+            KeyCode::Char('2'),
+            KeyCode::Char('3'),
+            KeyCode::Char('4'),
+            KeyCode::Char('5'),
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Char('v'),
+            KeyCode::Char('l'),
+            KeyCode::Char('L'),
+            KeyCode::Char('s'),
+            KeyCode::Char('Y'),
+            KeyCode::Char('N'),
+            KeyCode::Char(' '),
+            KeyCode::Backspace,
+            KeyCode::Left,
+            KeyCode::Home,
+        ];
+        for code in plain {
+            press(&mut app, code);
+            assert_eq!(app.remove_confirm, Some(MAREN), "{code:?}");
+            assert_eq!(world(&app), before, "{code:?}");
+            assert_eq!(
+                app.profile_page,
+                Some(ProfilePage {
+                    name: MAREN,
+                    post: 0
+                }),
+                "{code:?}"
+            );
+            assert!(!app.should_quit, "{code:?}");
+            assert!(
+                app.search.is_none() && app.send.is_none() && app.new_message.is_none(),
+                "{code:?}"
+            );
+            assert!(app.status.is_none(), "{code:?}");
+        }
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            for code in [
+                KeyCode::Char('y'),
+                KeyCode::Char('n'),
+                KeyCode::Esc,
+                KeyCode::Char('q'),
+                KeyCode::Enter,
+            ] {
+                app.on_key(KeyEvent::new(code, modifiers));
+                assert_eq!(app.remove_confirm, Some(MAREN), "{modifiers:?} {code:?}");
+                assert_eq!(world(&app), before, "{modifiers:?} {code:?}");
+                assert!(viewing(&app).is_some(), "{modifiers:?} {code:?}");
+                assert!(!app.should_quit, "{modifiers:?} {code:?}");
+                assert!(app.status.is_none(), "{modifiers:?} {code:?}");
+            }
+        }
+        assert_eq!(app.degree(MAREN), Some(Degree::First));
+        ctrl(&mut app, KeyCode::Char('c'));
+        assert!(app.should_quit, "Ctrl-C still quits");
+    }
+
+    #[test]
+    fn a_removed_connection_cant_be_messaged_but_is_a_suggestion() {
+        let mut app = maren_profile();
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+
+        // Gone from the New message picker: the other eight are left.
+        let names = connection_names(&app, "");
+        assert_eq!(names.len(), 8);
+        assert!(!names.contains(&MAREN));
+        assert!(connection_names(&app, "maren").is_empty());
+
+        // `m` on her profile does nothing, though she has a conversation.
+        app.status = None;
+        let before = world(&app);
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(world(&app), before);
+        assert_eq!(viewing(&app), Some(MAREN));
+        assert!(app.status.is_none() && app.new_chat.is_none());
+
+        // `c` sends an invitation, as for any suggestion, and withdraws it.
+        press(&mut app, KeyCode::Char('c'));
+        assert_eq!(app.status, Some("Invitation sent"));
+        assert!(app.suggestions[4].pending);
+        assert_eq!(app.degree(MAREN), Some(Degree::Second), "still 2nd");
+        assert_eq!(app.profile.connections, 311);
+        press(&mut app, KeyCode::Char('c'));
+        assert_eq!(app.status, Some("Invitation withdrawn"));
+        assert!(!app.suggestions[4].pending);
+
+        // Search finds her as a suggestion, and the jump lands on her row.
+        assert!(
+            named_hits(&app, "maren").contains(&("suggestion", MAREN.to_owned())),
+            "{:?}",
+            named_hits(&app, "maren")
+        );
+        press(&mut app, KeyCode::Char('/'));
+        type_str(&mut app, "maren holt");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.tab, viewing(&app)), (Tab::Network, None));
+        assert_eq!(app.network_item(), Some(NetworkItem::Suggestion(4)));
+        assert_eq!(app.network_sel, 7);
+
+        // The New message picker finds no Maren.
+        press(&mut app, KeyCode::Char('4'));
+        press(&mut app, KeyCode::Char('n'));
+        type_str(&mut app, "maren");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.status, Some("No matches"));
+        press(&mut app, KeyCode::Esc);
+
+        // Her conversation stays, opens and takes a reply.
+        assert_eq!(app.conversations[0].name, MAREN);
+        assert_eq!(app.chat_sel, 0);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.mode, app.open_chat), (Mode::Reply, Some(0)));
+        let len = app.conversations[0].messages.len();
+        type_str(&mut app, "Still here");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.conversations[0].messages.len(), len + 1);
+        assert_eq!(
+            app.conversations[0]
+                .messages
+                .last()
+                .map(|m| m.body.as_str()),
+            Some("Still here")
+        );
+        assert_eq!(app.conversations.len(), 4);
+    }
+
+    #[test]
+    fn removing_casey_turns_his_notification_into_a_profile_link() {
+        let mut app = App::new();
+        app.profile_page = Some(ProfilePage {
+            name: CASEY,
+            post: 0,
+        });
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.degree(CASEY), Some(Degree::Second));
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('5'));
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        assert_eq!(app.notif_sel, 4);
+        // The seed keeps the message target; what it opens is decided now.
+        assert_eq!(
+            app.notifications[4].target,
+            Some(Target::Message {
+                name: CASEY,
+                draft: CONGRATULATIONS
+            })
+        );
+        assert_eq!(app.notification_target(), Some(Target::Profile(CASEY)));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.profile_page,
+            Some(ProfilePage {
+                name: CASEY,
+                post: 0
+            })
+        );
+        assert_eq!((app.tab, app.mode), (Tab::Notifications, Mode::Browse));
+        assert_eq!(app.new_chat, None);
+        assert!(app.reply.is_empty());
+        assert_eq!(markers(&app), SEED_MARKERS, "the visit goes on");
+        assert_eq!(
+            app.profile_action(CASEY),
+            Some(ProfileAction::Suggestion(4))
+        );
+        // Esc goes back to the list with his row selected.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!((viewing(&app), app.notif_sel), (None, 4));
+    }
+
+    #[test]
+    fn an_invitation_accepted_then_removed_is_a_suggestion() {
+        let mut app = network_profile(1);
+        assert_eq!(viewing(&app), Some("Baptiste Moreau"));
+        press(&mut app, KeyCode::Char('a'));
+        assert_eq!(app.profile.connections, 313);
+        assert_eq!(app.status, Some("Invitation accepted"));
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.remove_confirm, Some("Baptiste Moreau"));
+        assert_eq!(app.profile.connections, 313, "not yet");
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.status, Some("Connection removed"));
+        assert_eq!(app.profile.connections, 312);
+        assert_eq!(app.degree("Baptiste Moreau"), Some(Degree::Second));
+        assert_eq!(viewing(&app), Some("Baptiste Moreau"));
+        let last = app.suggestions.last().expect("a suggestion");
+        assert_eq!(
+            (
+                last.person.name,
+                last.person.headline,
+                last.person.mutual,
+                last.pending
+            ),
+            (
+                "Baptiste Moreau",
+                "Frontend Engineer at Brightkettle",
+                3,
+                false
+            )
+        );
+        assert_eq!(
+            app.invitations.iter().map(|p| p.name).collect::<Vec<_>>(),
+            ["Noor Haddad", "Yuki Tanabe"],
+            "he doesn't come back as an invitation"
+        );
+        assert_eq!(app.badge(Tab::Network), 2);
+        assert_eq!(
+            app.profile_action("Baptiste Moreau"),
+            Some(ProfileAction::Suggestion(4))
+        );
+        assert_one_member_per_person(&app);
+        // Connecting again only reaches Pending.
+        press(&mut app, KeyCode::Char('c'));
+        assert_eq!(app.status, Some("Invitation sent"));
+        assert_eq!(app.degree("Baptiste Moreau"), Some(Degree::Second));
+        assert_eq!(app.profile.connections, 312);
+    }
+
+    #[test]
+    fn x_does_nothing_where_there_is_no_connection_to_remove() {
+        let quiet = |mut app: App, name: &str| {
+            app.status = None;
+            let before = world(&app);
+            let suggestions = suggestion_names(&app);
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(app.remove_confirm, None, "{name}");
+            assert_eq!(world(&app), before, "{name}");
+            assert_eq!(suggestion_names(&app), suggestions, "{name}");
+            assert!(app.status.is_none(), "{name}: no toast");
+            assert_eq!(viewing(&app), Some(name));
+        };
+        // A suggestion (connect and pending).
+        quiet(network_profile(3), "Amara Lindgren");
+        let mut pending = network_profile(3);
+        press(&mut pending, KeyCode::Char('c'));
+        quiet(pending, "Amara Lindgren");
+        // An ignored invitation.
+        let mut ignored = network_profile(0);
+        press(&mut ignored, KeyCode::Char('x'));
+        assert_eq!(ignored.status, Some("Invitation ignored"));
+        quiet(ignored, "Noor Haddad");
+        // Your own profile.
+        let mut me = App::new();
+        me.profile_page = Some(ProfilePage {
+            name: "Jordan Vale",
+            post: 0,
+        });
+        quiet(me, "Jordan Vale");
+        // A connection already removed.
+        let mut removed = maren_profile();
+        press(&mut removed, KeyCode::Char('x'));
+        press(&mut removed, KeyCode::Char('y'));
+        quiet(removed, MAREN);
+
+        // A pending invitation is still ignored, with no confirm.
+        let mut app = network_profile(0);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.remove_confirm, None);
+        assert_eq!(app.status, Some("Invitation ignored"));
+        assert_eq!(app.profile.connections, 312);
+        assert_eq!(viewing(&app), Some("Noor Haddad"));
+    }
+
+    #[test]
+    fn x_y_and_n_are_typed_in_every_text_box() {
+        let mut boxes: Vec<TextBox> = text_boxes();
+        let mut picker = App::new();
+        press(&mut picker, KeyCode::Char('4'));
+        press(&mut picker, KeyCode::Char('n'));
+        boxes.push((
+            "new message picker",
+            picker,
+            |app: &App| &app.new_message.as_ref().expect("the picker is open").query,
+            true,
+        ));
+        // Search over a connection's profile, where `x` would ask.
+        let mut over_profile = maren_profile();
+        press(&mut over_profile, KeyCode::Char('/'));
+        boxes.push(("search over a profile", over_profile, query_of, true));
+        for (name, mut app, field, _) in boxes {
+            let before = world(&app);
+            type_str(&mut app, "xyn");
+            assert_eq!(field(&app).text(), "xyn", "{name}");
+            assert_eq!(app.remove_confirm, None, "{name}");
+            assert_eq!(app.profile.connections, 312, "{name}");
+            assert_eq!(app.degree(MAREN), Some(Degree::First), "{name}");
+            assert_eq!(snapshot(&app), before.0, "{name}");
+        }
     }
 }

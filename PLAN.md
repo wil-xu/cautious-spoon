@@ -18,7 +18,9 @@ disagree, fix whichever one is wrong. Don't let them drift apart.
   reaction bar on `L`), opening a post with its
   comments, commenting on it and deleting your own comments, sending a post
   to a conversation, reposting it to the top of your feed, writing a post, accepting or ignoring invitations,
-  sending connection requests, saving jobs and applying, narrowing the jobs
+  sending connection requests, removing a connection from their profile
+  (`x`, after a `y`/`n` confirm: they become a suggestion again and your
+  count drops), saving jobs and applying, narrowing the jobs
   to Remote, Hybrid, On-site or saved ones with a row of filter pills,
   reading and replying to messages, starting a conversation with any of
   your connections (`n` on Messaging, or `m` on their profile),
@@ -155,8 +157,9 @@ The screen is a header (3 rows), a body, and a footer (1 row).
 - **Footer:** key hints for the current tab and mode. A toast replaces them
   (white on blue) until the next key press. Every hint set fits on one line at
   80 columns. **A hint names only a key that does something right now.**
-  Most sets are fixed: Home, My Network, the Messaging list and the
-  reaction bar's, `←/→ choose  enter react  esc cancel` (37). Jobs'
+  Most sets are fixed: Home, My Network, the Messaging list, the
+  reaction bar's, `←/→ choose  enter react  esc cancel` (37), and the
+  remove confirm's (below). Jobs'
   (`jobs_hints`, below), Notifications' (`notifications_hints`, below),
   the post view's (`post_view_hints`), a profile's (`profile_hints`,
   below) and the six text boxes' (`text_box_hints`) are built from the
@@ -239,7 +242,18 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     `j/k move  x delete  tab next  1-5 tabs  q quit`, and with none left
     it is `tab next  1-5 tabs  q quit`. There was room for everything, so
     nothing was dropped. (Before targets it was always
-    `j/k move  tab next  1-5 tabs  q quit`.)
+    `j/k move  tab next  1-5 tabs  q quit`.) Once Casey Lindqvist is no
+    longer a connection his row reads `enter view`, since `Enter` opens
+    his profile (see "Notifications").
+  - **The remove confirm's footer** is a question, then its hints:
+    `Remove Maren Holt as a connection?` (with their name) in the toast
+    style, white on blue and bold with a space each side, as
+    `render_footer` draws a toast, followed by `y remove  n cancel` drawn
+    like any hints (`confirm_question`, then `hints`). The longest, for
+    Tobias Ferreira-Lund, is
+    `Remove Tobias Ferreira-Lund as a connection?  y remove  n cancel` (66
+    columns with the padding). A toast still replaces the whole line, but
+    the confirm never has one: the key that opened it cleared it.
   - **The text boxes' footers** are fixed sets plus `←/→ cursor`, last,
     once the box holds text: in an empty box the arrows have nowhere to go,
     as `j/k comments` needs two comments. It says `cursor`, not `move`,
@@ -325,7 +339,7 @@ The screen is a header (3 rows), a body, and a footer (1 row).
 - **Left, profile card** (`PROFILE_WIDTH = 24`), titled "You": your name,
   wrapped headline, `Connections` and `Saved jobs`. Saved jobs is counted from
   the jobs on every frame, and Connections goes up when you accept an
-  invitation.
+  invitation and down when you remove a connection.
 - **Center:** a "Start a post (press p)" box above the feed. Each card shows:
   - `Author · 2h` (ages read `now`, `Nh`, `Nd` or `Nw`),
   - the author's headline, truncated with `…`,
@@ -642,12 +656,17 @@ The screen is a header (3 rows), a body, and a footer (1 row).
 ### My Network
 
 - A left "Manage my network" card (at 80 columns or more): Connections,
-  Invitations and Sent (pending requests).
+  Invitations and Sent (pending requests). Connections is
+  `Profile::connections`, so it follows accepting (+1) and removing (−1).
 - **"Invitations (N)"**: name with `Ignore` / `Accept` on the right, then
   `headline · N mutual`. With none left it reads "No pending invitations" and
   the title drops the count.
 - **"People you may know"**: name with `+ Connect` or `◷ Pending`, then the
-  headline and mutual count.
+  headline and mutual count. **A connection you remove joins it, last**, as
+  `+ Connect` (not pending), with their member headline and mutual count,
+  as LinkedIn suggests someone you've just disconnected from. Every row
+  above stays where it was, so the selection (`network_sel`) stays on the
+  same row. Removing a connection is the only thing that adds a suggestion.
 - The selection is one index over invitations followed by suggestions, so `j`
   walks off the last invitation into the first suggestion. The box holding the
   selection gets the light blue border. The invitations box gets at most half
@@ -834,7 +853,8 @@ A conversation list (34 columns, at most half the width) and the open thread.
   The list is your connections now (`App::connections`): every member with
   `connected` set, in `members()` order, so an invitation accepted a moment
   ago is there, last. You are never listed, and neither are pending
-  invitations, ignored ones or suggestions. Each row is the name, with the
+  invitations, ignored ones, suggestions or connections you've removed.
+  Each row is the name, with the
   filter's first match bold as in the Send picker, then the headline cut
   with `…`. `No matches` when nothing matches. The selected row gets the
   usual `▌` bar and background, and the list scrolls to it (`render_list`):
@@ -908,6 +928,12 @@ A conversation list (34 columns, at most half the width) and the open thread.
   it edits as any does, `Enter` sends it (the first message creates his
   conversation at the top of the list), and `Esc` discards it, with the
   empty thread if that is what is open.
+- **Removing a connection keeps the conversation.** As on LinkedIn, only
+  starting a new one is gone: the New message picker no longer lists them
+  and `m` on their profile does nothing (it offers `c connect` instead).
+  A conversation you already have stays in the list, where it was, and
+  `Enter` opens it and you can reply, as before; search still finds it
+  and the Send picker still offers it, since both go by the conversations.
 
 ### Notifications
 
@@ -933,6 +959,13 @@ does).
 
   Nothing on the row shows the target; the footer names it (`enter view`
   or `enter message`, see "Layout").
+- **A message target needs a connection.** Once Casey Lindqvist is no
+  longer a connection (you removed him), his notification opens his
+  profile instead, exactly as a profile target does, and its footer reads
+  `enter view`. The seed keeps the `Target::Message`: what it opens is
+  decided where it is used (`App::notification_target`), from whether he
+  is a connection now, so connecting again would bring the message back
+  (in this app that only reaches `◷ Pending`).
 - **`Enter` on a profile target** opens that profile page over the tab,
   exactly as `v` opens one elsewhere: first Activity post selected, the
   same keys and footer. Opening it doesn't leave the tab, so the visit goes
@@ -942,7 +975,8 @@ does).
   `Tab`/`Shift-Tab`, `m` on Ines Okonkwo's profile (her conversation
   opens), `Enter` on an Activity post, or a search jump. `5` closes the
   profile and the visit goes on, as `5` on the tab does.
-- **`Enter` on a message target** messages Casey Lindqvist (`message`, as
+- **`Enter` on a message target**, while he is a connection, messages
+  Casey Lindqvist (`message`, as
   the New message picker and profile `m` do), which leaves the tab and so
   ends the visit, and prefills the reply box (see "Messaging"). The
   notification stays.
@@ -1023,7 +1057,10 @@ With a query longer than the box and the cursor moved to its start with
   order. A group with no results has no heading. Each result is two lines:
   - person: the name, then `headline · Invitation` (or `· Connect` /
     `· Pending` for a suggestion). The label always shows; the headline is cut
-    with `…` to make room,
+    with `…` to make room. People come from invitations and suggestions
+    only, so a connection is found by their posts, comments and messages,
+    and a connection you've removed is found as the suggestion they've
+    become, the jump landing on their My Network row,
   - job: the title, then `company · location · Remote/Hybrid/On-site`.
     Search ignores the Jobs filter: every matching job is found,
   - post: `author · headline`, then the body on one line, newlines shown as
@@ -1078,7 +1115,8 @@ bindings"), and `Enter` on a notification about a profile opens that one
 (see "Notifications"). It replaces the body under the header, whichever tab it was
 opened from, as LinkedIn's profile page does; the header and its active tab
 stay as they were. Captured from the real binary in a 120×30 tmux pane,
-after `v` on Maren Holt's post:
+after `v` on Maren Holt's post (re-captured after removing connections,
+which only added `x remove` to the footer):
 
 ```
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
@@ -1110,7 +1148,7 @@ after `v` on Maren Holt's post:
 
 
 
- enter open  m message  esc back  1-5 tabs  q quit
+ enter open  m message  x remove  esc back  1-5 tabs  q quit
 ```
 
 From the top (`profile_cards`, drawn by `render_profile_page`), each a
@@ -1124,7 +1162,9 @@ full-width card:
   (`invitation_buttons`), `+ Connect` or `◷ Pending` for a suggestion
   (`connect_button`), and a ` Message ` button, white on blue, for any
   connection: someone you have a conversation with, or a connection you've
-  never messaged, including an invitation you've just accepted. When the
+  never messaged, including an invitation you've just accepted. A
+  connection you've removed is a suggestion, so `+ Connect` takes the
+  button's place, even with a conversation. When the
   whole name, the degree and the
   action don't fit on one row with two columns between, the action gets a
   row of its own under the location. Narrower still, the name is cut with
@@ -1143,7 +1183,8 @@ full-width card:
 
 **Your own profile** (from `v` on a post you published, or a repost of it)
 has the top card with your name, no degree, your headline and
-`312 connections` (live, so accepting an invitation raises it), then only
+`312 connections` (live, so accepting an invitation raises it and
+removing a connection lowers it), then only
 Activity: no About, no Experience and no action.
 
 **Short and narrow screens:** the top card is always first, at the top of
@@ -1161,16 +1202,88 @@ Experience too. Every line is cut or wrapped by display width (`truncate`,
 profile now. `j/k posts` shows only with two posts or more in Activity (with
 one there's nothing to move to), and `enter open` only with at least one.
 Then comes just the action the top card offers: `a accept  x ignore`
-(invitation), `c connect` or `c withdraw` (suggestion, by its state),
-`m message` (a connection, with a conversation or without one: the
-` Message ` button shows exactly when `m` does something), or nothing. Last
+(invitation), `c connect` or `c withdraw` (suggestion, by its state, and
+so for a connection you've removed), `m message  x remove` (a connection,
+with a conversation or without one: the ` Message ` button shows exactly
+when `m` does something, and `x` then asks to remove them), or nothing.
+`x remove` goes right after `m message`, the two keys that act on a
+connection, as `x ignore` follows `a accept`. Last
 comes `esc back  1-5 tabs  q quit`, which always work. So Noor Haddad's
 profile reads `a accept  x ignore  esc back  1-5 tabs  q quit`, Maren
-Holt's (one post) `enter open  m message  esc back  1-5 tabs  q quit`, an
-accepted invitation's `m message  esc back  1-5 tabs  q quit`, and an
-ignored one's just `esc back  1-5 tabs  q quit`. The longest possible, an
-invitation with two posts, is 71 columns. The seed never has that: no
-invitation posts.
+Holt's (one post) `enter open  m message  x remove  esc back  1-5 tabs  q quit`
+(61 columns), after removing her
+`enter open  c connect  esc back  1-5 tabs  q quit`, an
+accepted invitation's `m message  x remove  esc back  1-5 tabs  q quit`,
+and an ignored one's just `esc back  1-5 tabs  q quit`. The longest
+possible, a connection with two posts,
+`j/k posts  enter open  m message  x remove  esc back  1-5 tabs  q quit`,
+is 72 columns (an invitation with two posts, the longest before, is 71).
+The seed never has that: every seed author has one post, and no
+invitation posts. Nothing had to go to make room for `x remove`.
+
+**Removing a connection (x):** on the profile of someone who is your
+connection now (`Member::connected`: the nine seed connections, and anyone
+whose invitation you've accepted this run), `x` asks first, as LinkedIn's
+"More → Remove connection" does. Nothing changes yet: the footer becomes
+the question in the toast style, then `y remove  n cancel` (see "Layout"),
+and the rest of the screen is the profile exactly as it was. Captured from
+the real binary in an 80×24 tmux pane after `v` on Maren Holt's post and
+`x` (plain text doesn't show that the question is white on blue and bold):
+
+```
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ in     1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Maren Holt · 1st                                                    Message  │
+│ Staff Engineer at Quillfeather Systems                                       │
+│ Lisbon, Portugal · 38 mutual connections                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ About ───────────────────────────────────────────────────────────────────────╮
+│ I make build systems fast and boring. Fifteen years of backend work, the     │
+│ last five on Quillfeather's developer platform. Ask me about caching, flaky  │
+│ tests or sourdough.                                                          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ Experience ──────────────────────────────────────────────────────────────────╮
+│ Staff Engineer                                                               │
+│ Quillfeather Systems · 2021 - present                                        │
+│ Senior Software Engineer                                                     │
+│ Ferngrove Analytics · 2015 - 2021                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ Activity ────────────────────────────────────────────────────────────────────╮
+│ ▌I'm happy to share that our team cut the CI queue from 40 minutes to 6.     │
+│ ▌342 reactions · 3 comments                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Remove Maren Holt as a connection?  y remove  n cancel
+```
+
+`q`, `j` and `2` then left that screen exactly as it was. `y` removed
+her: the name row read `Maren Holt · 2nd` with `+ Connect` on the right,
+ending where ` Message ` ended, the footer the toast
+`Connection removed`, and every other row the same, the same Activity post
+selected. The next key brought the footer
+`enter open  c connect  esc back  1-5 tabs  q quit`.
+
+- **`y`** removes them: they are `2nd` (`Member::connected` cleared), your
+  connections drop by one (312 → 311, on the Home profile card, the My
+  Network card and your own profile), and they join the end of "People you
+  may know" as `+ Connect` (see "My Network"), so `c` sends them an
+  invitation (`◷ Pending`) as for any suggestion. It toasts
+  `Connection removed`. The profile stays open on the same Activity post.
+  They aren't told; nothing else changes (see "Messaging" and
+  "Notifications" for what follows from no longer being a connection).
+- **`n` and `Esc`** close the confirm and change nothing, with no toast.
+  `Esc` doesn't close the profile; the next one does.
+- **Every other key does nothing** while the confirm is open (see "Remove
+  confirm" in "Key bindings").
+- **Nothing undoes it but connecting again**, which in this app only ever
+  reaches `◷ Pending`. An invitation accepted from its profile and then
+  removed there goes 312 → 313 → 312 and ends up a suggestion, not an
+  invitation.
+- **Where `x` does nothing else:** on a pending invitation's profile it
+  ignores the invitation, as before. On a suggestion's (including a
+  connection you've removed), an ignored invitation's and your own, it does
+  nothing, not even a toast.
 
 ## Data model (`src/data.rs`)
 
@@ -1246,10 +1359,17 @@ struct Role         { title, company, years }
   contradict a post card.
 - **`Member::connected` is the only stored degree.** It is `true` in the seed
   for the nine post authors (and so the four conversation partners) and
-  `false` for the invitations and suggestions, and accepting an invitation
-  sets it. Ignoring one leaves it `false`. It is also who you can write to:
-  the New message picker lists the members with it set, and their profiles
-  show ` Message `.
+  `false` for the invitations and suggestions. Accepting an invitation sets
+  it, and removing a connection clears it, so it is no longer set-only.
+  Ignoring an invitation leaves it `false`. It is also who you can write to:
+  the New message picker lists the members with it set, their profiles show
+  ` Message ` (and `x` asks to remove them), `m` and `message` act only for
+  them, and a notification's message target falls back to the profile
+  without it. A removed connection becomes a `Suggestion` built from their
+  member (name, headline, `mutual`), so the seed invariants above still
+  hold after a removal: one member per person, every headline and mutual
+  count the member's, and nobody both a connection and on My Network, or on
+  it twice.
 - **Seed:** you are "Jordan Vale" with 312 connections. 9 posts, 5 news items,
   3 invitations, 4 suggestions, 6 jobs (1 saved), 4 conversations (2 unread;
   five of your nine connections have none until you write to them),
@@ -1279,6 +1399,7 @@ struct Role         { title, company, years }
 | `new_message: Option<NewMessagePicker>` | `Some { query, selected }` while the New message picker is open. `query` is the filter, a `TextField`, and `selected` indexes `App::connections` |
 | `reaction_bar: Option<Reaction>` | `Some(focus)` while the reaction bar is open over the selected post, `focus` being the focused name. Opened by `L` on Home (feed or post view) on your reaction, or `Like` |
 | `profile_page: Option<ProfilePage>` | `Some { name, post }` while a profile is open over the current tab and mode. `name` is whose (a member's or yours), `post` indexes `App::activity(name)` |
+| `remove_confirm: Option<&'static str>` | `Some(name)` while the "Remove … as a connection?" confirm is open over `name`'s profile (the open one). Opened by `x` on a connection's profile; `y`, `n` and `Esc` close it |
 | `status: Option<&'static str>` | toast text. Every toast is a fixed string. Cleared on the next key press |
 | `should_quit` | checked by the event loop in `main.rs` |
 
@@ -1404,7 +1525,8 @@ struct Role         { title, company, years }
   matched. A filter that is empty once trimmed lists every conversation.
 - **The New message picker sits on top of `mode`** too, after the Send
   picker in `on_key`'s order (search, the Send picker, the New message
-  picker, the reaction bar, the profile, then the mode). `n` opens it from
+  picker, the reaction bar, the remove confirm, the profile, then the
+  mode). `n` opens it from
   `on_messaging_key`, so only on Messaging with the list focused, never
   over a profile or from the reply box. It leaves `tab`, `mode` and every
   selection alone, so `Esc` puts back exactly what was there. No other
@@ -1423,16 +1545,21 @@ struct Role         { title, company, years }
 - **Connections** are never stored either. `App::connections(filter)`
   returns the indexes into `members` of the members with `connected` set
   whose `name.to_lowercase()` contains `search_needle(filter)`, in
-  `members` order, so accepting an invitation adds them at once. Headlines
+  `members` order, so accepting an invitation adds them at once and
+  removing one drops them at once. Headlines
   aren't matched. `members` never holds you.
 - **Messaging someone** (`message(name)`) is what `Enter` in the New
   message picker, `m` on a profile and `Enter` on a notification that is
-  a message all do. With a conversation, it is
-  `go_to_conversation`. For a connection without one, it switches to
+  a message all do, and only for a connection (`is_connection`). With a
+  conversation, it is
+  `go_to_conversation`. Without one, it switches to
   Messaging (`set_tab`, which closes a profile), clears `reply`, sets
   `new_chat` and focuses the reply box; `chat_sel`, `open_chat` and
   `conversations` stay as they were. Anyone else (a pending invitation, a
-  suggestion, you) gets nothing.
+  suggestion, a removed connection even with a conversation, you) gets
+  nothing. A conversation is still opened from Messaging and by a search
+  jump, which go through `open_conversation` and `go_to_conversation`, not
+  `message`, so a removed connection's conversation stays reachable.
 - **The empty thread** is `new_chat` over `Mode::Reply`. `ui` draws it in
   place of `open_chat`, which keeps the thread it covers. `Esc` in the
   reply box clears `new_chat` with the draft, so the covered thread (or
@@ -1474,7 +1601,11 @@ struct Role         { title, company, years }
   staying).
 - **Acting on a notification** (`on_notifications_key`) reads the
   selected one's target (`App::notification_target`, `None` with no
-  notifications). `Enter` on `Profile(name)` is `open_profile(name)`; on
+  notifications). That is the seed's target as it stands now: a
+  `Message { name, .. }` whose `name` isn't a connection any more comes
+  back as `Profile(name)`, so `Enter` and the footer (`notifications_hints`
+  reads the same function) agree. The seed's `Notification::target` is
+  never changed. `Enter` on `Profile(name)` is `open_profile(name)`; on
   `Message { name, draft }` it is `message(name)`, then, if that focused
   the reply box, `reply = TextField::from(draft)`, so the draft replaces
   what `message` cleared, with the cursor at the end. `None` does nothing.
@@ -1532,9 +1663,11 @@ struct Role         { title, company, years }
   you). `App::profile_action(name)` looks the name up in the live lists:
   `Invitation(i)` while they're in `invitations`, `Suggestion(i)` while in
   `suggestions` (`+ Connect` or `◷ Pending` from its `pending`), otherwise
-  `Message(chat)` when you have a conversation with them, `NewMessage` for
-  any other connection (both draw ` Message ` and hint `m message`), and
-  nothing for you or anyone else. `App::activity(name)` is the indexes of their posts in `posts`, which
+  `Message(chat)` for a connection you have a conversation with,
+  `NewMessage` for any other connection (both draw ` Message ` and hint
+  `m message  x remove`), and nothing for you or anyone else, even someone
+  with a conversation who isn't a connection (removing one makes them a
+  suggestion, so in practice that is `Suggestion`). `App::activity(name)` is the indexes of their posts in `posts`, which
   is newest first, so a post you publish goes first in your Activity at
   once. Counts are read from the posts when drawn.
 - **Accepting, ignoring and connecting share one function.**
@@ -1546,6 +1679,24 @@ struct Role         { title, company, years }
   `1st` and ` Message ` at once. A profile opened from My Network is the
   selected row's, so after `a` or `x` there and Esc, the list shows the same
   selection as `a` or `x` on the row would.
+- **Removing a connection** goes through the confirm. `x` on a profile
+  whose person `is_connection` sets `remove_confirm = Some(name)` and
+  nothing else; on anyone else `x` goes to `act_on_network_item` as before
+  (ignoring a pending invitation, otherwise nothing). While the confirm is
+  open `on_key` sends every key but Ctrl-C to `on_remove_confirm_key`, so
+  nothing reaches the profile or the tab: `y` closes it and calls
+  `remove_connection(name)`, `n` and `Esc` close it, and everything else,
+  with Ctrl or Alt or not, does nothing. `remove_connection` clears
+  `connected`, takes 1 off `Profile::connections`, pushes
+  `Suggestion { person, pending: false }` (the member's name, headline and
+  `mutual`) onto the end of `suggestions`, unless they are already on My
+  Network, which a connection never is, and toasts "Connection removed".
+  Appending moves no row, so `network_sel` isn't touched. `profile_page`
+  is left alone, so the profile stays open on the same post, and
+  `conversations`, posts and the other people don't change. The confirm
+  can't be open with any other overlay: search, the pickers and the text
+  boxes take `x` first, and the confirm swallows `/`, the only key that
+  opens one over a profile.
 - **The routes out are shared too.** `go_to_post(i, mode)` (Home, on post
   `i`'s own card via `card_of`, then `mode`) is what search's post and
   comment jumps and `Enter` on Activity (`PostDetail { comment: 0 }`) use.
@@ -1563,7 +1714,8 @@ struct Role         { title, company, years }
 **Global:** Ctrl-C quits from any mode, including the text boxes.
 
 Everywhere except the composer, the reply box, the comment box, search, the
-Send picker, the New message picker and the reaction bar:
+Send picker, the New message picker, the reaction bar and the remove
+confirm:
 
 | Key | Action |
 |---|---|
@@ -1621,6 +1773,7 @@ profile, not even a toast. On Jobs with an empty filtered list, `s`,
 | `j`/`↓`, `k`/`↑` | move through Activity, stopping at both ends |
 | `Enter` | go to the selected Activity post: Home, on the post's own card (never a repost), in the post view with its first comment selected, the route a search jump to a comment takes. Nothing with no Activity |
 | `a` / `x` | accept / ignore their pending invitation, exactly as on My Network (same toasts, connections, badge and clamped `network_sel`). The profile stays open: accepted, it shows `1st` and ` Message `; ignored, `2nd` and no action |
+| `x` | on a connection's profile (with ` Message `), ask to remove them: the footer becomes `Remove <name> as a connection?  y remove  n cancel` and nothing changes until `y`. See "Remove confirm" below |
 | `c` | connect to / withdraw from their suggestion, as on My Network. The button follows at once |
 | `m` | message them (`message`): your conversation with them opens as `Enter` on Messaging opens it (`open_conversation`: Messaging, marked read, reply draft cleared, reply box focused); a connection without one gets an empty thread on Messaging, exactly as picking them in the New message picker does. That includes an invitation you've just accepted there. Nothing on a pending invitation, a suggestion or your own profile |
 | `Esc` | close the profile, back to exactly the tab, mode and selections it was opened from (on Notifications, with the visit's markers) |
@@ -1628,11 +1781,15 @@ profile, not even a toast. On Jobs with an empty filtered list, `s`,
 | `1`-`5`, `Tab`, `Shift-Tab` | switch tab, closing the profile, as from the post view |
 | `q` | quit |
 
-`a`, `x` and `c` do nothing, not even a toast, when the person isn't a
-pending invitation (`a`, `x`) or a suggestion (`c`): on a connection's
-profile, your own, or after accepting or ignoring. `m` does nothing, not
-even a toast, where no ` Message ` shows: a pending or ignored invitation,
-a suggestion, and you.
+`a` and `c` do nothing, not even a toast, when the person isn't a
+pending invitation (`a`) or a suggestion (`c`): on a connection's
+profile, your own, or after accepting or ignoring. `x` does nothing, not
+even a toast, on a suggestion's profile (a connection you've removed
+included), an ignored invitation's and your own. (Before removing
+connections, `x` did nothing on a connection's profile either.) `m` does
+nothing, not even a toast, where no ` Message ` shows: a pending or ignored
+invitation, a suggestion (so a connection you've removed, even with a
+conversation), and you.
 
 `a`/`x` on a suggestion and `c` on an invitation do nothing, not even a
 toast. `s` does nothing on My Network, Messaging and Notifications. `r` does
@@ -1763,6 +1920,23 @@ key, the arrows, `Enter` and `Esc` included. Ctrl-C still quits. The
 feed selection, the selected comment and the mode are the same after the
 bar closes as before it opened.
 
+**Remove confirm:** open over a connection's profile after `x`, it takes
+every key but Ctrl-C (`on_remove_confirm_key`), like the reaction bar, and
+changes nothing until `y`:
+
+| Key | Action |
+|---|---|
+| `y` | remove the connection and close the confirm: `2nd`, connections −1, the last "People you may know" suggestion (`+ Connect`), "Connection removed". The profile stays open on the same Activity post |
+| `n` / `Esc` | close the confirm and change nothing, with no toast. `Esc` doesn't close the profile |
+
+Every other key does nothing, including `q`, `x`, `m`, `c`, `a`,
+`j`/`k`, `↑`/`↓`, `Enter`, `/`, `1`-`5`, `Tab`/`Shift-Tab`, `v`, `Y` and
+`N`, and so does every Ctrl- or Alt-modified key, `y`, `n` and `Esc`
+included. Ctrl-C still quits. `x`, `y` and `n` are still typed in the
+composer, the comment box, the reply box, search (over a profile too),
+the Send picker and the New message picker, which never open the
+confirm.
+
 ## Files
 
 ```
@@ -1824,9 +1998,9 @@ normal screen. The injected panic was then removed.
 
 ## Testing
 
-277 unit tests, run with `cargo test` (about 25 s):
+292 unit tests, run with `cargo test` (about 25 s):
 
-- **`app.rs`** (150), on the seed data:
+- **`app.rs`** (160), on the seed data:
   - Like adds 1 to reactions and a second press restores the count.
   - The post view opens on Enter, `j`/`k` walk its comments, and Esc returns
     to the same post. Switching tabs closes it.
@@ -2042,15 +2216,16 @@ normal screen. The injected panic was then removed.
       an unknown key and a search opened, typed and closed (which returns
       to the profile): from the feed, the post view (third comment), a
       repost card, My Network and Messaging with an open thread.
-    - On a profile `l`, `r`, `s`, `p`, `c`, `x`, `a`, `e`, `v`, `J`, `K` and
-      Backspace on a connection's profile change nothing and toast nothing.
+    - On a profile `l`, `r`, `s`, `p`, `c`, `a`, `e`, `v`, `J`, `K` and
+      Backspace on a connection's profile change nothing and toast nothing
+      (`x` asks to remove them; see "Removing a connection" below).
       Ctrl-C and `q` quit.
     - `1`-`5`, `Tab` and `BackTab` close it, landing in Browse on the new
       tab, and `1` then shows the feed on the same post. A search jump from
       a profile goes to the result and closes it.
     - Accepting Baptiste Moreau on his profile: "Invitation accepted",
       313 connections, badge 2, the profile still open, now `1st` with
-      `NewMessage` (` Message `); then `a`, `x` and `c` do nothing. After Esc, `world`
+      `NewMessage` (` Message `); then `a` and `c` do nothing. After Esc, `world`
       equals `a` on his row in My Network, selection included. Ignoring
       Noor Haddad: "Invitation ignored", 312, `2nd`, no action, and a second
       `a` does nothing.
@@ -2060,7 +2235,8 @@ normal screen. The injected panic was then removed.
       cursor.
     - `c` on Amara Lindgren's profile: "Invitation sent", pending, still
       `2nd`, then "Invitation withdrawn". `a`, `x` and `m` on a suggestion,
-      `c` on an invitation and `a`, `x`, `c` on a connection do nothing.
+      `c` on an invitation and `a` and `c` on a connection do nothing, and
+      `x` on a connection only opens the confirm, changing nothing.
     - `m` on Ravi Tenorio's profile from the feed: Messaging, `chat_sel` and
       `open_chat` 1, read, badge 1, `Reply`, the stale draft cleared, and
       `world` equal to `Enter` on him in Messaging. From Messaging it opens
@@ -2316,7 +2492,57 @@ normal screen. The injected panic was then removed.
       comment box, the reply box, search over the feed and the post view,
       the Send picker from both, and the New message picker, with no bar
       and no reaction.
-- **`ui.rs`** (127), rendering into a `TestBackend`:
+  - Removing a connection, with `world` as the "nothing else changed"
+    check:
+    - `x` on Maren Holt's profile opens the confirm (`remove_confirm` hers)
+      and changes nothing: `world`, the suggestions, the profile and its
+      post, `1st`, 312, `Message(0)`, no toast.
+    - `y` (with a second post of hers selected): the confirm closed,
+      "Connection removed", the profile open on the same post, `2nd`, 311,
+      the fifth and last suggestion exactly her name, member headline and
+      38 mutual, not pending, the other four unchanged, `Suggestion(4)`;
+      the snapshot (`network_sel` included), invitations, every message
+      and every post's author, reactions, your reaction and comments
+      unchanged. On a fresh removal the seed invariants hold
+      (`assert_one_member_per_person`) with 16 members.
+    - With the third suggestion selected on My Network and Maren removed
+      over it, `Esc` shows `network_sel` 5, still Saoirse Kimura.
+    - `n` and `Esc` each close it and change nothing (`world`, the
+      suggestions, `1st`, no toast), with the profile still open on the
+      same post; `x` asks again, and after closing it `Esc` closes the
+      profile.
+    - With the confirm open (and a reply draft), `q`, `x`, `m`, `c`, `a`,
+      `j`, `k`, `↓`, `↑`, `Enter`, `/`, `1`-`5`, `Tab`, `BackTab`, `v`,
+      `l`, `L`, `s`, `Y`, `N`, space, `Backspace`, `←`, `Home`, and Ctrl
+      and Alt `y`, `n`, `Esc`, `q` and `Enter` each leave the confirm open,
+      `world`, the profile and the toast alone, open nothing and quit
+      nothing. Ctrl-C quits.
+    - After removing Maren Holt: the New message picker lists eight, not
+      her (also for `maren`); `m` on her profile changes nothing; `c`
+      sends an invitation (pending, still `2nd`, 311) and withdraws it;
+      `maren` finds her as a suggestion and the jump lands on
+      `Suggestion(4)`, `network_sel` 7; the picker's `maren` toasts "No
+      matches"; her conversation is still first, opens with `Enter` and
+      takes `Still here`, with still four conversations.
+    - After removing Casey Lindqvist, on Notifications row 4: the seed
+      target is still the message, `notification_target` is
+      `Profile(CASEY)`, and `Enter` opens his profile over the tab
+      (Browse, no empty thread, empty reply, the markers kept, his action
+      `Suggestion(4)`); `Esc` returns to row 4.
+    - Baptiste Moreau accepted on his profile (313), then `x` (313, the
+      confirm his) and `y`: "Connection removed", 312, `2nd`, the last
+      suggestion exactly his name, headline, 3 mutual and not pending, the
+      invitations Noor Haddad and Yuki Tanabe, badge 2, `Suggestion(4)`,
+      the invariants holding; `c` then only reaches pending, at 312.
+    - `x` changes nothing, toasts nothing and opens no confirm on Amara
+      Lindgren's profile (connect and pending), on Noor Haddad's after
+      ignoring her, on your own and on Maren Holt's after removing her;
+      on Noor Haddad's pending invitation it still ignores it, with no
+      confirm.
+    - `xyn` is typed in the composer, the comment box, the reply box,
+      search, the Send picker, the New message picker and search over
+      Maren Holt's profile, opening no confirm and removing nobody.
+- **`ui.rs`** (132), rendering into a `TestBackend`:
   - The helpers `age`, `thousands`, `count`, `wrap`, `hard_wrap`,
     `truncate` and `first_visible`, plus `width_of`, `head` and `tail`
     (`around_cursor` and `wrap_with_cursor` under "Cursor rendering"). The
@@ -2324,7 +2550,7 @@ normal screen. The injected panic was then removed.
   - At 120×30, Home shows all three columns, in order. At 90×30 the sidebar
     is gone, and at 70×30 the profile card is too. The exact thresholds: the
     sidebar shows at 100 but not 99, and the card at 80 but not 79.
-  - Every size from 1×1 to 140×40 renders without panicking, for 52 states:
+  - Every size from 1×1 to 140×40 renders without panicking, for 54 states:
     Home, Home with two reposts around a published post (Maren Holt's
     repost selected), post view, the post view of a repost, comment box (empty and with text), post view after
     commenting, composer (empty and with text), My Network (invitation and
@@ -2335,7 +2561,9 @@ normal screen. The injected panic was then removed.
     post view), and profiles: Maren Holt's from the feed, Tobias
     Ferreira-Lund's from the post view, an invitation's, an accepted
     invitation's, a suggestion's (connect and pending), Ines Okonkwo's from
-    Messaging, yours with two posts, and search over a profile, and Jobs
+    Messaging, yours with two posts, Maren Holt's after removing her, and
+    search over a profile, and Notifications on Casey Lindqvist's row after
+    removing him, and Jobs
     filtered to Remote, to Saved (one job) and to an empty Saved list, and
     the New message picker (empty, with `o`, with no match, and over Maren
     Holt's thread with the second row selected) and Tobias Ferreira-Lund's
@@ -2421,13 +2649,14 @@ normal screen. The injected panic was then removed.
   - My Network, Jobs and Messaging contents, including `◷ Pending`,
     `✔ Applied`, unread markers and the reply box.
   - Every state's hint set is at most 80 columns, and is what the footer
-    shows at 80×24. `every_state` holds 32 different sets: the 12 base
+    shows at 80×24. `every_state` holds 33 different sets: the 12 base
     footers (the post view with someone else's comment selected, and each
     text box empty, the New message picker included, and Jobs fitted to
-    60×20, with `J/K scroll`), the post view with your comment, 6 profile
+    60×20, with `J/K scroll`), the post view with your comment, 7 profile
     footers (Tobias Ferreira-Lund's from the post view now reads like Maren
-    Holt's, `enter open  m message  …`, and an accepted invitation's is
-    `m message  esc back  1-5 tabs  q quit`), the 6 text boxes holding
+    Holt's, `enter open  m message  x remove  …`, an accepted invitation's
+    is `m message  x remove  esc back  1-5 tabs  q quit`, and Maren Holt's
+    after removing her `enter open  c connect  …`), the 6 text boxes holding
     text, which add `←/→ cursor`, and the Jobs footers with nothing fitted
     (no `J/K scroll`), for one shown job and for an empty list, and the
     Notifications footers for a profile target (the seed's, now the base
@@ -2609,13 +2838,17 @@ normal screen. The injected panic was then removed.
     the seed check.
   - Profile footers, exhaustively: for an invitation, a suggestion (connect
     and pending), a connection with a conversation, one without, an
-    accepted and an ignored invitation, and you, each with 0, 1 and 2 posts
+    accepted and an ignored invitation, you, and a seed connection and an
+    accepted invitation each removed (`xy`), each with 0, 1 and 2 posts
     (the connection without a conversation and the accepted invitation
-    hint `m message` like the connection with one)
+    hint `m message  x remove` like the connection with one, and both
+    removed ones `c connect`)
     (`profile_with_posts` gives them seed posts), the footer is exactly
     `[j/k posts  ][enter open  ][action  ]esc back  1-5 tabs  q quit`, with
-    `j/k posts` only at 2 and `enter open` from 1. None is wider than 71,
-    and an invitation with two posts is exactly 71.
+    `j/k posts` only at 2 and `enter open` from 1. None is wider than 72:
+    a connection with two posts is exactly 72,
+    `j/k posts  enter open  m message  x remove  esc back  1-5 tabs  q quit`,
+    and an invitation with two posts 71.
   - The post view footer: on Maren Holt's post, `r repost` with a seed
     comment selected, `x delete` in its place (78 columns) once your comment
     is posted and selected, `r repost` again after `k` and after deleting it.
@@ -2667,7 +2900,8 @@ normal screen. The injected panic was then removed.
       `←` changes the screen there, and `→` changes it back.
   - Every key a footer names does something, and the ones a profile footer
     leaves out do nothing (`every_key_a_footer_names_does_something`). For
-    15 states (profiles of every kind with 0, 1, 2 or 3 posts, post views
+    17 states (profiles of every kind with 0, 1, 2 or 3 posts, Maren Holt's
+    with the remove confirm open and after removing her, post views
     with and without your comment and with no comments, and Jobs with an
     empty Saved list), each hinted key (for `j/k`, `j` or `k`; for `1-5`,
     one of the digits) changes the 120×30 screen or quits. Each of `j`,
@@ -2745,13 +2979,13 @@ normal screen. The injected panic was then removed.
       with `You: Hello Tobias`, Maren Holt's row under it; the thread shows
       `Jordan Vale · now` and the message, no prompt, and an empty focused
       box; the badge is still 2, and his profile's footer reads
-      `enter open  m message  esc back  1-5 tabs  q quit`.
+      `enter open  m message  x remove  esc back  1-5 tabs  q quit`.
     - Footers at 80×24: Messaging
       `j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit`
       (68 columns), the picker `type filter  ↑/↓ move  enter open  esc cancel`
       and the same plus `←/→ cursor` with text (also with no match), an
       empty thread's reply box exactly as any reply box, and an accepted
-      invitation's profile `m message  esc back  1-5 tabs  q quit`; all
+      invitation's profile `m message  x remove  esc back  1-5 tabs  q quit`; all
       single width and at most 80. `n new` is not on a thread's reply box,
       Home, My Network, Notifications or a profile.
     - The picker (empty, with 3,000 characters of `日本語 name` at the end
@@ -2870,6 +3104,38 @@ normal screen. The injected panic was then removed.
       `Love` bold red and `Insightful` white on blue; Tobias
       Ferreira-Lund's card starting where it always does; and the 120×30
       row.
+
+  - Removing a connection:
+    - The confirm on Maren Holt's profile at 120×30 and 80×24: the footer
+      row reads exactly
+      ` Remove Maren Holt as a connection?  y remove  n cancel `, the
+      question's cells white on `BLUE` and bold, then each hint cell the
+      symbol and color `hints_line` gives it, not on blue; every other row
+      equals the profile with the confirm closed, `Maren Holt · 1st`
+      included. After `n`, and after `Esc`, the screen equals the
+      profile's.
+    - For each of the twelve people who can be removed (the nine seed
+      connections and the three invitations once accepted) the footer at
+      80×24 is exactly `Remove <name> as a connection?  y remove  n cancel`,
+      at most 80 columns and single width; the widest is Tobias
+      Ferreira-Lund's, 66.
+    - After `y`, at 120×30 and 80×24: `Maren Holt · 2nd`, `+ Connect`, no
+      ` Message `, the toast ` Connection removed `, and her post still
+      selected; at 120×30 `+ Connect` ends in column 118, where ` Message `
+      ended. Then the footer
+      `enter open  c connect  esc back  1-5 tabs  q quit`, `◷ Pending`
+      after `c`; Connections 311 on the Home card and the My Network card,
+      her row last under "People you may know" with `+ Connect`, and
+      `311 connections` on your own profile.
+    - After removing Casey Lindqvist, his notification's footer at 80×24 is
+      `j/k move  enter view  x delete  tab next  1-5 tabs  q quit`, and
+      `Enter` shows `Casey Lindqvist · 2nd` with `+ Connect`.
+    - The confirm over Maren Holt's profile from the feed, over Ines
+      Okonkwo's on Notifications and over an accepted invitation's, at
+      every size from 1×1 to 140×40: no panic, every cell above the footer
+      equal to the profile with the confirm closed (so every card keeps
+      its border exactly as the profile draws it), the footer the question
+      and hints cut on the right, and no double-width cell.
 
 These were checked by breaking the code on purpose and restoring it:
 case-sensitive matching fails 8 tests (including the `BRIGHT` one), taking
@@ -3249,6 +3515,76 @@ exactly), at 40×24 `│ Like  Celebrate  Support  Love  …    │` and
 `│ …  Love  Insightful  Funny │`, and the first capture in "Reaction bar"
 again, unchanged. At 80×12 the feed's bar was cut off with Maren Holt's
 card. After `q`, `stty -a` differed only in rows and columns,
+`#{alternate_on}` was 0 and `#{cursor_flag}` 1.
+
+For removing connections, each break was caught and then restored. Not
+adding the removed connection to the suggestions fails 7, including
+`y_removes_the_connection_and_keeps_the_profile_open`,
+`an_invitation_accepted_then_removed_is_a_suggestion` and
+`y_shows_the_removed_connection_as_a_suggestion`; keeping the count fails
+4, including `y_removes_the_connection_and_keeps_the_profile_open`;
+removing on `x` with no confirm fails 10, including
+`x_on_a_connections_profile_asks_first` and
+`the_remove_confirm_footer_is_the_question_then_its_hints`; letting Ctrl-
+or Alt-modified keys through to `y`/`n`/`Esc`, or handing every other key
+on to the profile, fails `the_confirm_swallows_every_other_key`; keeping
+the message target for someone who is no longer a connection fails
+`removing_casey_turns_his_notification_into_a_profile_link` and
+`a_removed_message_target_reads_enter_view`; letting `message` open a
+removed connection's conversation fails
+`a_removed_connection_cant_be_messaged_but_is_a_suggestion` and
+`every_key_a_footer_names_does_something`; and dropping `x remove` from a
+connection's footer fails 4, including
+`profile_footers_name_only_what_works`.
+
+Existing tests changed with removing connections, and only where it
+forced them. `x` on a connection's profile used to do nothing, which
+three app tests held: `c_on_a_suggestions_profile_connects_and_withdraws`
+("on a connection's profile none of them do anything") now has `a` and
+`c` do nothing and `x` open the confirm, changing nothing;
+`accepting_on_a_profile_makes_them_first_degree` checks `a` and `c` after
+accepting, not `x`; and `keys_on_a_profile_dont_act_on_the_tab_below`
+leaves `x` out of its list. These three still passed unchanged, but only
+because the confirm `x` opened swallowed the keys after it, so they no
+longer said what they checked. A connection's profile footer gained
+`x remove`, which changed the expected footers in
+`profile_hints_and_labels`, `profile_footers_name_only_what_works` (whose
+widest is now a connection with two posts, 72, not an invitation's 71;
+the two removed rows are new), `new_message_footers_fit_80_columns` and
+`a_started_conversation_tops_the_list_and_shows_its_message`, and took
+`x` out of the "does nothing" lists of the four connection states in
+`every_key_a_footer_names_does_something` (which also gained the confirm
+and removed states). `every_hint_set_fits_80_columns` counts 33 sets
+instead of 32: `every_state` gained Maren Holt's profile after removing
+her (a new set) and Notifications on Casey Lindqvist's row after removing
+him (the base set). The confirm itself isn't in `every_state`: its
+footer is the question plus `hints`, which
+`every_home_footer_fits_with_the_bar_open_and_closed` would compare with
+`hints` alone, so it has tests of its own.
+
+After removing connections, the binary was run in an 80×24 private tmux
+session (`tmux -L wremove`): `v` showed Maren Holt's profile with
+`enter open  m message  x remove  esc back  1-5 tabs  q quit`, `x` the
+confirm capture in "Profile" (the screen above the footer unchanged), and
+`q`, `j` and `2` left it exactly as it was. `y` showed `Maren Holt · 2nd`
+with `+ Connect` and the toast `Connection removed`, then
+`enter open  c connect  esc back  1-5 tabs  q quit`; `1` showed
+`Connections 311` on the profile card, and `2` 311 on the "Manage my
+network" card with her last under "People you may know" with
+`+ Connect`. A 120×30 session gave the "Profile" capture again, identical
+but for `x remove` in the footer, and after `q` `#{alternate_on}` was 0
+and `#{cursor_flag}` 1. A second 80×24 session (`tmux -L wremove3`)
+repeated `v`, `x`, `y` and a key on Maren Holt's profile with the same
+screens, then `Esc`, `2` and seven `j` selected her row, last under
+"People you may know" with `+ Connect` and `38 mutual`, under
+`Connections 311`. `1`, three `j`, `v`, `x` and `y` removed Casey
+Lindqvist (`Remove Casey Lindqvist as a connection?`, then `2nd` and
+`+ Connect`); after `Esc`, `5` and four `j` his row's footer read
+`j/k move  enter view  x delete  tab next  1-5 tabs  q quit`, and `Enter`
+opened his profile with `enter open  c connect  esc back  1-5 tabs  q quit`,
+not a thread. `4`, `Enter` on Maren Holt's conversation, a typed reply and
+`Enter` put `Jordan Vale · now` and the reply at the bottom of her thread
+and `You: Still happy to pair o…` on her row. After `q`,
 `#{alternate_on}` was 0 and `#{cursor_flag}` 1.
 
 ## Ideas
