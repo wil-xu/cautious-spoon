@@ -385,6 +385,44 @@ pub(crate) struct ProfilePage {
     pub post: usize,
 }
 
+/// A y/n confirm, asking first before something that can't be undone. While
+/// one is open it takes every key but Ctrl-C (`App::on_confirm_key`). The
+/// variant decides everything that differs between them: the question the
+/// footer asks, what the `y` hint calls it, and what `y` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Confirm {
+    /// "Remove `name` as a connection?", open over `name`'s profile (the
+    /// open one). Opened by `x` on a connection's profile; `y` calls
+    /// `remove_connection`.
+    RemoveConnection(&'static str),
+    /// "Delete conversation with `name`?", open over the Messaging list,
+    /// `name` being whose conversation (the one under the cursor when `x`
+    /// was pressed). A name, not an index, so `chat_sel` and `open_chat`
+    /// stay the only stored indexes into `conversations`. `y` calls
+    /// `delete_conversation`.
+    DeleteConversation(&'static str),
+}
+
+impl Confirm {
+    /// The question the footer shows in the toast style before the hints:
+    /// `Remove Maren Holt as a connection?` or
+    /// `Delete conversation with Maren Holt?`.
+    pub(crate) fn question(self) -> String {
+        match self {
+            Confirm::RemoveConnection(name) => format!("Remove {name} as a connection?"),
+            Confirm::DeleteConversation(name) => format!("Delete conversation with {name}?"),
+        }
+    }
+
+    /// What `y` does, as its hint names it: `y remove` or `y delete`.
+    pub(crate) fn yes(self) -> &'static str {
+        match self {
+            Confirm::RemoveConnection(_) => "remove",
+            Confirm::DeleteConversation(_) => "delete",
+        }
+    }
+}
+
 /// The selected row on My Network, which spans both sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NetworkItem {
@@ -455,9 +493,10 @@ pub(crate) struct App {
     pub reaction_bar: Option<Reaction>,
     /// `Some` while a profile page is open over the current tab and mode.
     pub profile_page: Option<ProfilePage>,
-    /// `Some(name)` while the "Remove … as a connection?" confirm is open
-    /// over `name`'s profile, the open one. Takes every key but Ctrl-C.
-    pub remove_confirm: Option<&'static str>,
+    /// `Some` while a y/n confirm is open: removing the open profile's
+    /// connection, or deleting a conversation from the Messaging list. One
+    /// field, so two can never be open at once. Takes every key but Ctrl-C.
+    pub confirm: Option<Confirm>,
     pub status: Option<&'static str>,
     pub should_quit: bool,
 }
@@ -503,7 +542,7 @@ impl App {
             new_message: None,
             reaction_bar: None,
             profile_page: None,
-            remove_confirm: None,
+            confirm: None,
             status: None,
             should_quit: false,
         }
@@ -861,8 +900,8 @@ impl App {
             self.on_reaction_key(key, focus);
             return;
         }
-        if let Some(name) = self.remove_confirm {
-            self.on_remove_confirm_key(key, name);
+        if let Some(confirm) = self.confirm {
+            self.on_confirm_key(key, confirm);
             return;
         }
         if self.profile_page.is_some() {
@@ -993,7 +1032,7 @@ impl App {
 
     /// Keys on a profile page. Like the browse keys, except that `j`/`k` move
     /// through Activity, and `a`, `x`, `c` and `m` act on the person. `x` on
-    /// a connection asks first (`remove_confirm`); on an invitation it
+    /// a connection asks first (`Confirm::RemoveConnection`); on an invitation it
     /// ignores it.
     fn on_profile_key(&mut self, code: KeyCode) {
         let Some(page) = self.profile_page else {
@@ -1022,7 +1061,7 @@ impl App {
                 }
             }
             KeyCode::Char('x') if self.is_connection(page.name) => {
-                self.remove_confirm = Some(page.name);
+                self.confirm = Some(Confirm::RemoveConnection(page.name));
             }
             KeyCode::Char('a' | 'x' | 'c') => {
                 self.act_on_network_item(code, self.network_item_of(page.name));
@@ -1032,11 +1071,12 @@ impl App {
         }
     }
 
-    /// Keys in the "Remove `name` as a connection?" confirm, open over their
-    /// profile. `y` removes them, `n` and `Esc` close it and change nothing.
-    /// Every other key, and every Ctrl- or Alt-modified one, does nothing,
-    /// so the profile underneath stays exactly as it was.
-    fn on_remove_confirm_key(&mut self, key: KeyEvent, name: &'static str) {
+    /// Keys in the open y/n confirm, either kind. `y` closes it and does
+    /// what `confirm` asks (`remove_connection` or `delete_conversation`),
+    /// `n` and `Esc` close it and change nothing. Every other key, and every
+    /// Ctrl- or Alt-modified one, does nothing, so the screen underneath
+    /// stays exactly as it was.
+    fn on_confirm_key(&mut self, key: KeyEvent, confirm: Confirm) {
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -1045,10 +1085,13 @@ impl App {
         }
         match key.code {
             KeyCode::Char('y') => {
-                self.remove_confirm = None;
-                self.remove_connection(name);
+                self.confirm = None;
+                match confirm {
+                    Confirm::RemoveConnection(name) => self.remove_connection(name),
+                    Confirm::DeleteConversation(name) => self.delete_conversation(name),
+                }
             }
-            KeyCode::Char('n') | KeyCode::Esc => self.remove_confirm = None,
+            KeyCode::Char('n') | KeyCode::Esc => self.confirm = None,
             _ => {}
         }
     }
@@ -1464,17 +1507,68 @@ impl App {
         }
     }
 
+    /// Keys on the Messaging list. `Enter`, `v`, `u` and `x` act on the
+    /// conversation under the cursor (`chat_sel`), not the open thread, and
+    /// do nothing with no conversations; `n` always opens the picker.
     fn on_messaging_key(&mut self, code: KeyCode) {
+        let selected = self.conversations.get(self.chat_sel).map(|c| c.name);
         match code {
             KeyCode::Enter => self.open_conversation(),
             KeyCode::Char('n') => self.new_message = Some(NewMessagePicker::default()),
             KeyCode::Char('v') => {
-                if let Some(name) = self.conversations.get(self.chat_sel).map(|c| c.name) {
+                if let Some(name) = selected {
                     self.open_profile(name);
+                }
+            }
+            KeyCode::Char('u') => self.toggle_unread(),
+            KeyCode::Char('x') => {
+                if let Some(name) = selected {
+                    self.confirm = Some(Confirm::DeleteConversation(name));
                 }
             }
             _ => {}
         }
+    }
+
+    /// Marks the conversation under the cursor unread, or read, as
+    /// LinkedIn's "Mark as unread" does. Only its `unread` changes, so the
+    /// badge follows: not the order, `chat_sel`, `open_chat`, its messages
+    /// or the reply draft. Marking the open thread unread leaves it open.
+    fn toggle_unread(&mut self) {
+        if let Some(chat) = self.conversations.get_mut(self.chat_sel) {
+            chat.unread = !chat.unread;
+            self.status = Some(if chat.unread {
+                "Marked as unread"
+            } else {
+                "Marked as read"
+            });
+        }
+    }
+
+    /// Deletes your conversation with `name`, after the confirm. Every row
+    /// below it moves up one, so the two stored indexes into
+    /// `conversations` are fixed up: `chat_sel` keeps its index, clamped to
+    /// the list (the next row slides under the cursor, or the cursor moves
+    /// up when the last row goes, as deleting a notification does), and
+    /// `open_chat` keeps naming the same conversation, one less when it was
+    /// below the deleted row, or `None` when it was the deleted one.
+    /// Everything else that names a conversation by index is computed when
+    /// asked. `new_chat` is `None` here (the list has focus), and the
+    /// person stays a connection, so `message` gives them an empty thread.
+    fn delete_conversation(&mut self, name: &'static str) {
+        let Some(chat) = self.conversation_of(name) else {
+            return;
+        };
+        self.conversations.remove(chat);
+        self.chat_sel = self
+            .chat_sel
+            .min(self.conversations.len().saturating_sub(1));
+        self.open_chat = match self.open_chat {
+            Some(open) if open == chat => None,
+            Some(open) if open > chat => Some(open - 1),
+            open => open,
+        };
+        self.status = Some("Conversation deleted");
     }
 
     /// The New message picker is a text box, like the Send picker: Ctrl- and
@@ -1551,8 +1645,8 @@ impl App {
     /// and open one. Every other conversation moves down a row. `chat_sel`
     /// and `open_chat` are the only stored indexes into `conversations` (the
     /// Send picker and search, whose selections index lists built from it,
-    /// can't be open while the reply box has focus), and both now point at
-    /// the new conversation.
+    /// can't be open while the reply box has focus, and the delete confirm
+    /// holds a name), and both now point at the new conversation.
     fn start_conversation(&mut self, name: &'static str, message: Message) {
         let headline = self.member(name).map_or("", |m| m.headline);
         self.conversations.insert(
@@ -4575,7 +4669,7 @@ mod tests {
             assert!(app.status.is_none(), "{ch}");
             assert_eq!(viewing(&app), Some("Baptiste Moreau"));
         }
-        assert_eq!(app.remove_confirm, None);
+        assert_eq!(app.confirm, None);
 
         // The same as `a` on the row in My Network, selection included.
         press(&mut app, KeyCode::Esc);
@@ -4686,7 +4780,7 @@ mod tests {
             assert!(app.status.is_none(), "{ch}");
             assert_eq!(viewing(&app), Some("Maren Holt"));
         }
-        assert_eq!(app.remove_confirm, Some("Maren Holt"));
+        assert_eq!(app.confirm, Some(Confirm::RemoveConnection("Maren Holt")));
     }
 
     #[test]
@@ -7626,7 +7720,7 @@ mod tests {
         let before = world(&app);
         let suggestions = suggestion_names(&app);
         press(&mut app, KeyCode::Char('x'));
-        assert_eq!(app.remove_confirm, Some(MAREN));
+        assert_eq!(app.confirm, Some(Confirm::RemoveConnection(MAREN)));
         assert_eq!(world(&app), before, "nothing changes yet");
         assert_eq!(suggestion_names(&app), suggestions);
         assert_eq!(
@@ -7667,7 +7761,7 @@ mod tests {
 
         press(&mut app, KeyCode::Char('x'));
         press(&mut app, KeyCode::Char('y'));
-        assert_eq!(app.remove_confirm, None, "the confirm closes");
+        assert_eq!(app.confirm, None, "the confirm closes");
         assert_eq!(app.status, Some("Connection removed"));
         assert_eq!(
             app.profile_page,
@@ -7755,7 +7849,7 @@ mod tests {
             let suggestions = suggestion_names(&app);
             press(&mut app, KeyCode::Char('x'));
             press(&mut app, code);
-            assert_eq!(app.remove_confirm, None, "{code:?}");
+            assert_eq!(app.confirm, None, "{code:?}");
             assert_eq!(world(&app), before, "{code:?}");
             assert_eq!(suggestion_names(&app), suggestions, "{code:?}");
             assert_eq!(
@@ -7770,7 +7864,11 @@ mod tests {
             assert!(app.status.is_none(), "{code:?}: no toast");
             // Asking again works, and the profile keys are back.
             press(&mut app, KeyCode::Char('x'));
-            assert_eq!(app.remove_confirm, Some(MAREN), "{code:?}");
+            assert_eq!(
+                app.confirm,
+                Some(Confirm::RemoveConnection(MAREN)),
+                "{code:?}"
+            );
             press(&mut app, code);
             press(&mut app, KeyCode::Esc);
             assert_eq!(viewing(&app), None, "{code:?}: Esc closes the profile now");
@@ -7815,7 +7913,11 @@ mod tests {
         ];
         for code in plain {
             press(&mut app, code);
-            assert_eq!(app.remove_confirm, Some(MAREN), "{code:?}");
+            assert_eq!(
+                app.confirm,
+                Some(Confirm::RemoveConnection(MAREN)),
+                "{code:?}"
+            );
             assert_eq!(world(&app), before, "{code:?}");
             assert_eq!(
                 app.profile_page,
@@ -7841,7 +7943,11 @@ mod tests {
                 KeyCode::Enter,
             ] {
                 app.on_key(KeyEvent::new(code, modifiers));
-                assert_eq!(app.remove_confirm, Some(MAREN), "{modifiers:?} {code:?}");
+                assert_eq!(
+                    app.confirm,
+                    Some(Confirm::RemoveConnection(MAREN)),
+                    "{modifiers:?} {code:?}"
+                );
                 assert_eq!(world(&app), before, "{modifiers:?} {code:?}");
                 assert!(viewing(&app).is_some(), "{modifiers:?} {code:?}");
                 assert!(!app.should_quit, "{modifiers:?} {code:?}");
@@ -7977,7 +8083,10 @@ mod tests {
         assert_eq!(app.profile.connections, 313);
         assert_eq!(app.status, Some("Invitation accepted"));
         press(&mut app, KeyCode::Char('x'));
-        assert_eq!(app.remove_confirm, Some("Baptiste Moreau"));
+        assert_eq!(
+            app.confirm,
+            Some(Confirm::RemoveConnection("Baptiste Moreau"))
+        );
         assert_eq!(app.profile.connections, 313, "not yet");
         press(&mut app, KeyCode::Char('y'));
         assert_eq!(app.status, Some("Connection removed"));
@@ -8024,7 +8133,7 @@ mod tests {
             let before = world(&app);
             let suggestions = suggestion_names(&app);
             press(&mut app, KeyCode::Char('x'));
-            assert_eq!(app.remove_confirm, None, "{name}");
+            assert_eq!(app.confirm, None, "{name}");
             assert_eq!(world(&app), before, "{name}");
             assert_eq!(suggestion_names(&app), suggestions, "{name}");
             assert!(app.status.is_none(), "{name}: no toast");
@@ -8056,7 +8165,7 @@ mod tests {
         // A pending invitation is still ignored, with no confirm.
         let mut app = network_profile(0);
         press(&mut app, KeyCode::Char('x'));
-        assert_eq!(app.remove_confirm, None);
+        assert_eq!(app.confirm, None);
         assert_eq!(app.status, Some("Invitation ignored"));
         assert_eq!(app.profile.connections, 312);
         assert_eq!(viewing(&app), Some("Noor Haddad"));
@@ -8082,10 +8191,551 @@ mod tests {
             let before = world(&app);
             type_str(&mut app, "xyn");
             assert_eq!(field(&app).text(), "xyn", "{name}");
-            assert_eq!(app.remove_confirm, None, "{name}");
+            assert_eq!(app.confirm, None, "{name}");
             assert_eq!(app.profile.connections, 312, "{name}");
             assert_eq!(app.degree(MAREN), Some(Degree::First), "{name}");
             assert_eq!(snapshot(&app), before.0, "{name}");
+        }
+    }
+
+    // ------------------------------------------------------------ Conversation actions
+
+    /// Messaging, with the list focused, after `keys` typed there.
+    fn messaging_after(keys: &str) -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('4'));
+        for ch in keys.chars() {
+            press(
+                &mut app,
+                match ch {
+                    '\n' => KeyCode::Enter,
+                    '\u{1b}' => KeyCode::Esc,
+                    ch => KeyCode::Char(ch),
+                },
+            );
+        }
+        app
+    }
+
+    fn unread_flags(app: &App) -> Vec<bool> {
+        app.conversations.iter().map(|c| c.unread).collect()
+    }
+
+    /// Everything `u` must leave alone besides one `unread` flag: the
+    /// snapshot (tab, mode, selections, `open_chat`), the order, every
+    /// message and the three drafts.
+    type Unmarked = (
+        Snapshot,
+        Vec<&'static str>,
+        Vec<Vec<(bool, String, u32)>>,
+        [TextField; 3],
+    );
+
+    fn unmarked(app: &App) -> Unmarked {
+        (
+            snapshot(app),
+            chat_names(app),
+            messages(app),
+            [
+                app.draft.clone(),
+                app.reply.clone(),
+                app.comment_draft.clone(),
+            ],
+        )
+    }
+
+    #[test]
+    fn u_marks_a_read_conversation_unread_and_back() {
+        // Ines Okonkwo, row 2, is read.
+        let mut app = messaging_after("jj");
+        assert_eq!(app.chat_sel, 2);
+        assert_eq!(unread_flags(&app), [true, true, false, false]);
+        let before = unmarked(&app);
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(unread_flags(&app), [true, true, true, false]);
+        assert_eq!(app.badge(Tab::Messaging), 3);
+        assert_eq!(app.status, Some("Marked as unread"));
+        assert_eq!(unmarked(&app), before, "only the flag changed");
+        assert_eq!((app.chat_sel, app.open_chat), (2, None));
+        // And back, without opening it.
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(unread_flags(&app), [true, true, false, false]);
+        assert_eq!(app.badge(Tab::Messaging), 2);
+        assert_eq!(app.status, Some("Marked as read"));
+        assert_eq!(unmarked(&app), before);
+    }
+
+    #[test]
+    fn u_marks_an_unread_conversation_read_without_opening_it() {
+        // Ines Okonkwo's thread open, the cursor back on Maren Holt (unread).
+        let mut app = messaging_after("jj\n\u{1b}kk");
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(2)));
+        assert_eq!(app.mode, Mode::Browse);
+        let before = unmarked(&app);
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(unread_flags(&app), [false, true, false, false]);
+        assert_eq!(app.badge(Tab::Messaging), 1);
+        assert_eq!(app.status, Some("Marked as read"));
+        assert_eq!(
+            unmarked(&app),
+            before,
+            "Ines's thread is still the one open"
+        );
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(2)));
+        assert_eq!(app.mode, Mode::Browse, "nothing was opened");
+    }
+
+    #[test]
+    fn u_on_the_open_thread_leaves_it_open() {
+        let mut app = messaging_after("jj\n\u{1b}");
+        assert_eq!(app.open_chat, Some(2));
+        let before = unmarked(&app);
+        press(&mut app, KeyCode::Char('u'));
+        assert!(app.conversations[2].unread);
+        assert_eq!(app.badge(Tab::Messaging), 3);
+        assert_eq!(app.status, Some("Marked as unread"));
+        assert_eq!(unmarked(&app), before);
+        assert_eq!(app.open_chat, Some(2), "still open");
+        // Enter opens it, and opening marks it read, as always.
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.conversations[2].unread);
+        assert_eq!(app.badge(Tab::Messaging), 2);
+        assert_eq!((app.open_chat, app.mode), (Some(2), Mode::Reply));
+    }
+
+    #[test]
+    fn x_asks_before_deleting_a_conversation() {
+        let mut app = messaging_after("");
+        let before = world(&app);
+        let all = messages(&app);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.confirm, Some(Confirm::DeleteConversation(MAREN)));
+        assert_eq!(world(&app), before, "nothing changes yet");
+        assert_eq!(messages(&app), all);
+        assert_eq!(chat_names(&app).len(), 4);
+        assert_eq!(app.status, None);
+        // On another row, it asks about that one.
+        let mut app = messaging_after("jjj");
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(
+            app.confirm,
+            Some(Confirm::DeleteConversation("Felix Abernathy"))
+        );
+    }
+
+    #[test]
+    fn n_and_esc_close_the_delete_confirm_and_change_nothing() {
+        for code in [KeyCode::Char('n'), KeyCode::Esc] {
+            let mut app = messaging_after("jj\n\u{1b}j");
+            let before = world(&app);
+            let all = messages(&app);
+            press(&mut app, KeyCode::Char('x'));
+            press(&mut app, code);
+            assert_eq!(app.confirm, None, "{code:?}");
+            assert_eq!(world(&app), before, "{code:?}");
+            assert_eq!(messages(&app), all, "{code:?}");
+            assert_eq!(app.status, None, "{code:?}: no toast");
+            // The list has the keys again: `x` asks again.
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(
+                app.confirm,
+                Some(Confirm::DeleteConversation("Felix Abernathy")),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_delete_confirm_swallows_every_other_key() {
+        let open = || {
+            let mut app = messaging_after("jj\n\u{1b}k");
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(
+                app.confirm,
+                Some(Confirm::DeleteConversation("Ravi Tenorio"))
+            );
+            app
+        };
+        let check = |app: &App, before: &World, what: &str| {
+            assert_eq!(
+                app.confirm,
+                Some(Confirm::DeleteConversation("Ravi Tenorio")),
+                "{what}"
+            );
+            assert_eq!(world(app), *before, "{what}");
+            assert_eq!(chat_names(app).len(), 4, "{what}");
+            assert_eq!(app.status, None, "{what}");
+            assert!(!app.should_quit, "{what}");
+            assert_eq!(viewing(app), None, "{what}");
+            assert!(app.search.is_none() && app.new_message.is_none(), "{what}");
+        };
+        let mut plain = vec![
+            KeyCode::Char('q'),
+            KeyCode::Char('x'),
+            KeyCode::Char('u'),
+            KeyCode::Char('j'),
+            KeyCode::Char('k'),
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Enter,
+            KeyCode::Char('v'),
+            KeyCode::Char('/'),
+            KeyCode::Char('m'),
+            KeyCode::Char('Y'),
+            KeyCode::Char('N'),
+            KeyCode::Char(' '),
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Backspace,
+        ];
+        plain.extend(('1'..='5').map(KeyCode::Char));
+        for code in plain {
+            let mut app = open();
+            let before = world(&app);
+            press(&mut app, code);
+            check(&app, &before, &format!("{code:?}"));
+        }
+        // With Ctrl or Alt, even `y`, `n` and `Esc` do nothing.
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            for code in [
+                KeyCode::Char('y'),
+                KeyCode::Char('n'),
+                KeyCode::Esc,
+                KeyCode::Char('q'),
+                KeyCode::Enter,
+                KeyCode::Char('x'),
+            ] {
+                let mut app = open();
+                let before = world(&app);
+                app.on_key(KeyEvent::new(code, modifiers));
+                check(&app, &before, &format!("{modifiers:?} {code:?}"));
+            }
+        }
+        // Ctrl-C still quits.
+        let mut app = open();
+        ctrl(&mut app, KeyCode::Char('c'));
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn deleting_above_at_and_below_the_open_thread() {
+        // Ines Okonkwo's thread (row 2) open in each case.
+        let ines = "jj\n\u{1b}";
+
+        // Below it, and the last row: the cursor moves up, the thread stays.
+        let app = messaging_after(&format!("{ines}jxy"));
+        assert_eq!(
+            chat_names(&app),
+            ["Maren Holt", "Ravi Tenorio", "Ines Okonkwo"]
+        );
+        assert_eq!(app.status, Some("Conversation deleted"));
+        assert_eq!(app.chat_sel, 2, "the cursor moved up to the new last row");
+        assert_eq!(app.open_chat, Some(2), "unchanged: it was above");
+        assert_eq!(app.badge(Tab::Messaging), 2, "Felix was read");
+
+        // Above it: one less, still Ines.
+        let app = messaging_after(&format!("{ines}kxy"));
+        assert_eq!(
+            chat_names(&app),
+            ["Maren Holt", "Ines Okonkwo", "Felix Abernathy"]
+        );
+        assert_eq!(app.chat_sel, 1, "the next row slid under the cursor");
+        assert_eq!(app.open_chat, Some(1));
+        assert_eq!(app.conversations[1].name, "Ines Okonkwo");
+        assert_eq!(app.badge(Tab::Messaging), 1, "Ravi was unread");
+
+        // The open thread itself: nothing is open.
+        let app = messaging_after(&format!("{ines}xy"));
+        assert_eq!(
+            chat_names(&app),
+            ["Maren Holt", "Ravi Tenorio", "Felix Abernathy"]
+        );
+        assert_eq!(app.chat_sel, 2, "Felix slid under the cursor");
+        assert_eq!(app.open_chat, None);
+        assert_eq!(app.badge(Tab::Messaging), 2);
+        assert_eq!(app.mode, Mode::Browse);
+        // The other conversations keep their messages and flags.
+        let seed = App::new();
+        for (i, c) in app.conversations.iter().enumerate() {
+            let j = seed.conversation_of(c.name).expect("a seed conversation");
+            assert_eq!(messages(&app)[i], messages(&seed)[j], "{}", c.name);
+            assert_eq!(c.unread, seed.conversations[j].unread, "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn deleting_maren_with_ines_open_keeps_ines_open() {
+        // The example in "Messaging": open Ines Okonkwo (row 2), back to the
+        // list, up to Maren Holt (row 0), `x`, `y`.
+        let mut app = messaging_after("jj\n\u{1b}kk");
+        let reply = app.reply.clone();
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.confirm, None);
+        assert_eq!(
+            chat_names(&app),
+            ["Ravi Tenorio", "Ines Okonkwo", "Felix Abernathy"]
+        );
+        assert_eq!(app.chat_sel, 0, "on Ravi");
+        assert_eq!(app.open_chat, Some(1), "still Ines");
+        assert_eq!(app.badge(Tab::Messaging), 1);
+        assert_eq!(app.status, Some("Conversation deleted"));
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Browse));
+        assert_eq!(app.reply, reply);
+        // She is still a connection.
+        assert!(app.is_connection(MAREN));
+        assert_eq!(app.profile.connections, 312);
+    }
+
+    #[test]
+    fn a_deleted_conversation_is_gone_but_its_person_can_be_messaged() {
+        let deleted = || {
+            let mut app = messaging_after("xy");
+            assert_eq!(app.conversation_of(MAREN), None);
+            app.status = None;
+            app
+        };
+        let app = deleted();
+        // Search no longer finds its messages, or it by her name (her post
+        // still matches `maren`).
+        assert!(app.search_hits("caching write-up").is_empty());
+        assert!(
+            !app.search_hits("maren")
+                .iter()
+                .any(|h| matches!(h, SearchHit::Conversation { .. }))
+        );
+        // The Send picker doesn't offer her.
+        assert_eq!(
+            recipient_names(&app, ""),
+            ["Ravi Tenorio", "Ines Okonkwo", "Felix Abernathy"]
+        );
+        assert!(recipient_names(&app, "maren").is_empty());
+
+        // Her profile offers a new message, and `m` opens her empty thread.
+        let mut app = deleted();
+        press(&mut app, KeyCode::Char('1'));
+        press(&mut app, KeyCode::Char('v'));
+        assert_eq!(viewing(&app), Some(MAREN));
+        assert_eq!(app.profile_action(MAREN), Some(ProfileAction::NewMessage));
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(viewing(&app), None);
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+        assert_eq!(app.new_chat, Some(MAREN));
+        assert_eq!(chat_names(&app).len(), 3, "nothing added yet");
+        // The first message creates a new conversation at the top.
+        type_str(&mut app, "Hi again");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(chat_names(&app)[0], MAREN);
+        assert_eq!(messages(&app)[0], [(true, "Hi again".to_owned(), 0)]);
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(0)));
+
+        // So does picking her in the New message picker.
+        let mut app = deleted();
+        press(&mut app, KeyCode::Char('n'));
+        pick(&mut app, MAREN);
+        assert_eq!(app.new_chat, Some(MAREN));
+        assert_eq!(app.mode, Mode::Reply);
+        assert_eq!(chat_names(&app).len(), 3);
+    }
+
+    #[test]
+    fn a_deleted_congratulations_conversation_gives_casey_an_empty_thread_again() {
+        // Send the congratulations, which creates his conversation at the
+        // top, then delete it.
+        let mut app = notifications_at(4);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(chat_names(&app)[0], CASEY);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.confirm, Some(Confirm::DeleteConversation(CASEY)));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.conversation_of(CASEY), None);
+        assert_eq!(app.open_chat, None, "his was the open thread");
+        // His notification opens his empty thread with the draft again.
+        press(&mut app, KeyCode::Char('5'));
+        assert_eq!(app.notif_sel, 4);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.new_chat, Some(CASEY));
+        assert_eq!(app.reply.text(), CONGRATULATIONS);
+        assert_eq!(chat_names(&app).len(), 4);
+    }
+
+    #[test]
+    fn deleting_a_removed_connections_conversation_leaves_no_way_to_message_them() {
+        let mut app = maren_profile();
+        type_str(&mut app, "xy");
+        press(&mut app, KeyCode::Char('4'));
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.conversation_of(MAREN), None);
+        assert_eq!(
+            app.profile_action(MAREN),
+            Some(ProfileAction::Suggestion(4))
+        );
+        assert!(
+            !app.connections("maren")
+                .iter()
+                .any(|&i| app.members[i].name == MAREN)
+        );
+        app.status = None;
+        let before = world(&app);
+        app.message(MAREN);
+        assert_eq!(world(&app), before);
+        assert_eq!(app.new_chat, None);
+    }
+
+    #[test]
+    fn deleting_a_row_below_a_started_conversation_keeps_it_open() {
+        let mut app = messaging_after("n");
+        pick(&mut app, "Tobias Ferreira-Lund");
+        type_str(&mut app, "Hi Tobias");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(chat_names(&app)[0], "Tobias Ferreira-Lund");
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(0)));
+        press(&mut app, KeyCode::Esc);
+        // Ravi Tenorio, now row 2.
+        type_str(&mut app, "jj");
+        type_str(&mut app, "xy");
+        assert_eq!(
+            chat_names(&app),
+            [
+                "Tobias Ferreira-Lund",
+                "Maren Holt",
+                "Ines Okonkwo",
+                "Felix Abernathy"
+            ]
+        );
+        assert_eq!(app.open_chat, Some(0), "still Tobias");
+        assert_eq!(app.chat_sel, 2, "Ines slid under the cursor");
+        // His thread still takes replies.
+        press(&mut app, KeyCode::Char('k'));
+        press(&mut app, KeyCode::Char('k'));
+        press(&mut app, KeyCode::Enter);
+        type_str(&mut app, "Still there?");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.conversations[0].messages.len(), 2);
+    }
+
+    #[test]
+    fn deleting_every_conversation_leaves_keys_that_do_nothing() {
+        let mut app = messaging_after("jj\n\u{1b}");
+        for _ in 0..4 {
+            type_str(&mut app, "xy");
+        }
+        assert!(app.conversations.is_empty());
+        assert_eq!((app.chat_sel, app.open_chat), (0, None));
+        assert_eq!(app.badge(Tab::Messaging), 0);
+        app.status = None;
+        let before = world(&app);
+        for code in [
+            KeyCode::Enter,
+            KeyCode::Char('j'),
+            KeyCode::Char('k'),
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Char('v'),
+            KeyCode::Char('u'),
+            KeyCode::Char('x'),
+            KeyCode::Char('y'),
+        ] {
+            press(&mut app, code);
+            assert_eq!(world(&app), before, "{code:?}");
+            assert_eq!(app.status, None, "{code:?}: no toast");
+            assert_eq!(app.confirm, None, "{code:?}");
+            assert_eq!(viewing(&app), None, "{code:?}");
+            assert_eq!(app.mode, Mode::Browse, "{code:?}");
+        }
+        // `n` still starts a conversation, and it fills the list again.
+        press(&mut app, KeyCode::Char('n'));
+        assert!(app.new_message.is_some());
+        pick(&mut app, "Ravi Tenorio");
+        assert_eq!(app.new_chat, Some("Ravi Tenorio"), "an empty thread now");
+        type_str(&mut app, "Coffee?");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(chat_names(&app), ["Ravi Tenorio"]);
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(0)));
+        assert_eq!(messages(&app)[0], [(true, "Coffee?".to_owned(), 0)]);
+    }
+
+    #[test]
+    fn u_and_x_are_typed_in_text_boxes_and_do_nothing_elsewhere() {
+        // Typed in the reply box, acting on nothing.
+        let mut app = messaging_after("\n");
+        let flags = unread_flags(&app);
+        type_str(&mut app, "uxyn");
+        assert_eq!(app.reply.text(), "uxyn");
+        assert_eq!(unread_flags(&app), flags);
+        assert_eq!(app.confirm, None);
+        assert_eq!(chat_names(&app).len(), 4);
+        // And in an empty thread's.
+        let mut app = messaging_after("n");
+        pick(&mut app, "Hana Sorensen");
+        type_str(&mut app, "ux");
+        assert_eq!(app.reply.text(), "ux");
+        assert_eq!(app.confirm, None);
+        assert_eq!(app.new_chat, Some("Hana Sorensen"));
+
+        // Typed in search over Messaging, the composer, the comment box, the
+        // Send picker and the New message picker.
+        let boxes: [(&str, &[KeyCode]); 5] = [
+            ("search", &[KeyCode::Char('4'), KeyCode::Char('/')]),
+            ("composer", &[KeyCode::Char('p')]),
+            ("comment box", &[KeyCode::Enter, KeyCode::Char('c')]),
+            ("send picker", &[KeyCode::Char('s')]),
+            ("new message", &[KeyCode::Char('4'), KeyCode::Char('n')]),
+        ];
+        for (what, keys) in boxes {
+            let mut app = App::new();
+            for &k in keys {
+                press(&mut app, k);
+            }
+            let flags = unread_flags(&app);
+            type_str(&mut app, "ux");
+            let typed = match what {
+                "search" => app.search.as_ref().map(|b| b.query.text().to_owned()),
+                "composer" => Some(app.draft.text().to_owned()),
+                "comment box" => Some(app.comment_draft.text().to_owned()),
+                "send picker" => app.send.as_ref().map(|b| b.query.text().to_owned()),
+                _ => app.new_message.as_ref().map(|b| b.query.text().to_owned()),
+            };
+            assert_eq!(typed.as_deref(), Some("ux"), "{what}");
+            assert_eq!(unread_flags(&app), flags, "{what}");
+            assert_eq!(app.confirm, None, "{what}");
+            assert_eq!(chat_names(&app).len(), 4, "{what}");
+        }
+
+        // `u` does nothing in the feed, the post view, on My Network, Jobs,
+        // Notifications and a profile; `x` nothing in the feed and on Jobs.
+        let places: [(&str, &[KeyCode], &[char]); 7] = [
+            ("feed", &[], &['u', 'x']),
+            ("post view", &[KeyCode::Enter], &['u']),
+            ("network", &[KeyCode::Char('2')], &['u']),
+            ("jobs", &[KeyCode::Char('3')], &['u', 'x']),
+            ("notifications", &[KeyCode::Char('5')], &['u']),
+            ("profile", &[KeyCode::Char('v')], &['u']),
+            (
+                "profile from messaging",
+                &[KeyCode::Char('4'), KeyCode::Char('v')],
+                &['u'],
+            ),
+        ];
+        for (what, keys, inert) in places {
+            for &ch in inert {
+                let mut app = App::new();
+                for &k in keys {
+                    press(&mut app, k);
+                }
+                app.status = None;
+                let before = world(&app);
+                let open = viewing(&app);
+                press(&mut app, KeyCode::Char(ch));
+                assert_eq!(world(&app), before, "{what} {ch}");
+                assert_eq!(viewing(&app), open, "{what} {ch}");
+                assert_eq!(app.status, None, "{what} {ch}");
+                assert_eq!(app.confirm, None, "{what} {ch}");
+                assert_eq!(app.notifications.len(), 5, "{what} {ch}");
+            }
         }
     }
 }

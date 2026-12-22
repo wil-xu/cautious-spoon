@@ -23,7 +23,9 @@ disagree, fix whichever one is wrong. Don't let them drift apart.
   count drops), saving jobs and applying, narrowing the jobs
   to Remote, Hybrid, On-site or saved ones with a row of filter pills,
   reading and replying to messages, starting a conversation with any of
-  your connections (`n` on Messaging, or `m` on their profile),
+  your connections (`n` on Messaging, or `m` on their profile), marking a
+  conversation unread again to answer later, or read without opening it
+  (`u`), deleting a conversation (`x`, after a `y`/`n` confirm),
   clearing notifications, opening what a notification is about (a
   profile, or a message to someone with the congratulations already
   written) and deleting the ones you don't want. `/` searches people, jobs, posts,
@@ -157,10 +159,11 @@ The screen is a header (3 rows), a body, and a footer (1 row).
 - **Footer:** key hints for the current tab and mode. A toast replaces them
   (white on blue) until the next key press. Every hint set fits on one line at
   80 columns. **A hint names only a key that does something right now.**
-  Most sets are fixed: Home, My Network, the Messaging list, the
+  Most sets are fixed: Home, My Network, the
   reaction bar's, `←/→ choose  enter react  esc cancel` (37), and the
-  remove confirm's (below). Jobs'
-  (`jobs_hints`, below), Notifications' (`notifications_hints`, below),
+  two confirms' (below). Jobs'
+  (`jobs_hints`, below), the Messaging list's (`messaging_hints`, below),
+  Notifications' (`notifications_hints`, below),
   the post view's (`post_view_hints`), a profile's (`profile_hints`,
   below) and the six text boxes' (`text_box_hints`) are built from the
   current state. Jobs,
@@ -172,11 +175,12 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   `j/k comments  l like  L react  r repost  s send  v profile  esc back  q quit`
   (78) with someone else's comment selected, My Network
   `j/k move  a accept  x ignore  c connect  v profile  tab next  1-5 tabs  q quit`
-  (80) and Messaging
-  `j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit`
-  (68). `n new` goes right after `enter open`, the two ways to open a
-  thread; Messaging had 19 columns to spare, so it gives nothing up. It
-  shows only on the list: in the reply box `n` is typed. To make room for
+  (80) and Messaging, on the seed's Maren Holt,
+  `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`
+  (76). `n new` goes right after `enter open`, the two ways to open a
+  thread. `n new`, `u` and `x delete` show only on the list: in the reply
+  box those keys are typed. Messaging dropped `tab next` for `u` and `x`
+  (see "The Messaging footer" below). To make room for
   `r repost`, Home dropped `tab next` and the post
   view `1-5 tabs`. To make room for `v profile` (11 columns), Home dropped
   `1-5 tabs` too (74 + 11 would be 85). Both keys still work there. My
@@ -228,6 +232,29 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     - `j/k comments` shows only when the post has two comments or more, since
       with one or none `j` and `k` don't move anything: Lucia Brandt's post
       reads `l like  L react  r repost  s send  v profile  esc back  q quit`.
+  - **The Messaging footer** follows the list and the conversation under
+    the cursor, in the order
+    `j/k move  enter open  n new  u <verb>  x delete  v profile  1-5 tabs  q quit`.
+    `u read` on an unread conversation and `u unread` on a read one: it
+    says what `u` will do, and changes as the cursor moves or `u` is
+    pressed. To make room for `u` and `x delete` (10 columns each), the
+    list dropped `tab next`, as Home and Jobs did: with it, Ines
+    Okonkwo's set would be 88. `Tab` still works and `1-5 tabs` names the
+    numbers the header shows. The alternatives were worse: `n new` and
+    `enter open` are the two ways to open a thread, dropping `v profile`
+    or `q quit` alone saves too little, and `u` and `x` have no other cue
+    on screen. `j/k move` shows only with two conversations or more, as on
+    Notifications. So the seed reads
+    `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`
+    (76 columns), a read row
+    `j/k move  enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`
+    (78, the longest), one conversation left
+    `enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`
+    (68, or 66 on an unread one), and with none, where `Enter`, `j`, `k`,
+    `u`, `x` and `v` do nothing, `n new  1-5 tabs  q quit` (25). (Before
+    these actions it was always
+    `j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit`,
+    68.)
   - **The Notifications footer** follows the list and the selected
     notification, in the order
     `j/k move  enter <verb>  x delete  tab next  1-5 tabs  q quit`:
@@ -249,11 +276,19 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     `Remove Maren Holt as a connection?` (with their name) in the toast
     style, white on blue and bold with a space each side, as
     `render_footer` draws a toast, followed by `y remove  n cancel` drawn
-    like any hints (`confirm_question`, then `hints`). The longest, for
+    like any hints (`Confirm::question`, then `hints`). The longest, for
     Tobias Ferreira-Lund, is
     `Remove Tobias Ferreira-Lund as a connection?  y remove  n cancel` (66
     columns with the padding). A toast still replaces the whole line, but
     the confirm never has one: the key that opened it cleared it.
+  - **The delete confirm's footer** is drawn the same way, by the same
+    code (`render_footer` draws `app.confirm`'s `question()`, and `hints`
+    gives `y` the variant's label, `yes()`, then `n cancel`):
+    `Delete conversation with Maren Holt?` in the toast style, then
+    `y delete  n cancel`. The longest, for a
+    conversation started with Tobias Ferreira-Lund, is
+    `Delete conversation with Tobias Ferreira-Lund?  y delete  n cancel`
+    (68 columns with the padding); the seed's four are at most 63.
   - **The text boxes' footers** are fixed sets plus `←/→ cursor`, last,
     once the box holds text: in an empty box the arrows have nowhere to go,
     as `j/k comments` needs two comments. It says `cursor`, not `move`,
@@ -802,7 +837,7 @@ A conversation list (34 columns, at most half the width) and the open thread.
   as much of its end as fits while you type at the end.
 - The thread on the right is the conversation you opened with Enter, not the
   one under the cursor. Moving the cursor doesn't open, and so doesn't mark
-  read, anything.
+  read, anything (only `u` marks one read without opening it, below).
 - **Shared posts:** a post sent from Home is a message from you like any
   reply: the list preview reads `You: Shared a post by …` with age `now`, and
   if that conversation is the open thread it shows at the bottom, wrapped in
@@ -934,6 +969,85 @@ A conversation list (34 columns, at most half the width) and the open thread.
   A conversation you already have stays in the list, where it was, and
   `Enter` opens it and you can reply, as before; search still finds it
   and the Send picker still offers it, since both go by the conversations.
+  Deleting that conversation (below) then leaves no way to message them,
+  which is right: they aren't a connection.
+- **Mark as unread / read (u):** as LinkedIn's conversation menu does,
+  `u` with the list focused marks the conversation under the cursor
+  unread, so you remember to answer later, or, on an unread one, read
+  without opening it. It acts on the row under the cursor (`chat_sel`),
+  like `v`, not on the open thread. A read one gets its blue `●` and bold
+  name back, the Messaging badge goes up by 1 and the toast is
+  `Marked as unread`; an unread one loses them, the badge goes down by 1
+  and the toast is `Marked as read`. Nothing else changes: not the order,
+  the cursor, the open thread (`open_chat`) or what the right side shows,
+  the messages or the reply draft. Marking the open thread unread leaves
+  it open; `Enter` on it marks it read again, as opening always does. The
+  footer says which it will be: `u unread` or `u read`.
+- **Delete conversation (x):** `x` with the list focused asks first, as
+  LinkedIn's "Delete conversation" does. Nothing changes yet: the footer
+  becomes the question in the toast style, then `y delete  n cancel` (see
+  "Layout"), and the rest of the screen is as it was. Captured from the
+  real binary in an 80×24 tmux pane after `4`, `jj`, `Enter`, `Esc`, `kk`
+  and `x`, with Ines Okonkwo's thread open and Maren Holt under the cursor
+  (plain text doesn't show that the question is white on blue and bold):
+
+  ```
+  ╭──────────────────────────────────────────────────────────────────────────────╮
+  │ in     1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
+  ╰──────────────────────────────────────────────────────────────────────────────╯
+  ╭ Messaging ─────────────────────╮╭ Ines Okonkwo ──────────────────────────────╮
+  │ ▌● Maren Holt               1h ││ Ines Okonkwo                               │
+  │ ▌  Ha. Want to pair on the ca… ││ Technical Recruiter at Harborline Talent   │
+  │  ● Ravi Tenorio             5h ││ ────────────────────────────────────────── │
+  │    No agenda, just catching u… ││ Ines Okonkwo · 1d                          │
+  │    Ines Okonkwo             1d ││   Hi Jordan, thanks for connecting! Let me │
+  │    You: Thanks Ines, I'll kee… ││   know if you ever want to hear about      │
+  │    Felix Abernathy          2d ││   roles at Harborline.                     │
+  │    On to the next typo.        ││                                            │
+  │                                ││ Jordan Vale · 1d                           │
+  │                                ││   Thanks Ines, I'll keep it in mind.       │
+  │                                ││                                            │
+  │                                ││                                            │
+  │                                ││                                            │
+  │                                ││                                            │
+  │                                ││                                            │
+  │                                ││ ╭ Reply ─────────────────────────────────╮ │
+  │                                ││ │ Press enter to reply                   │ │
+  │                                ││ ╰────────────────────────────────────────╯ │
+  ╰────────────────────────────────╯╰────────────────────────────────────────────╯
+   Delete conversation with Maren Holt?  y delete  n cancel
+  ```
+
+  `q`, `j` and `2` then left that screen exactly as it was. `y` deleted
+  it: the list read Ravi Tenorio (under the cursor), Ines Okonkwo, Felix
+  Abernathy, her thread still on the right, the badge `(1)` and the
+  footer the toast `Conversation deleted`.
+
+  - **`y`** removes the conversation from the list for good and toasts
+    `Conversation deleted`. The cursor keeps its row, so the next
+    conversation slides under it, or it moves up when the last row goes,
+    as deleting a notification does. The open thread stays open: it is
+    still the same conversation on the right, whichever rows moved. If
+    the deleted one was the open thread, the right side shows "Select a
+    conversation" again. The badge drops by 1 if it was unread.
+  - **`n` and `Esc`** close the confirm and change nothing, with no toast.
+  - **Every other key does nothing** while the confirm is open (see
+    "Confirms" in "Key bindings").
+  - **What follows.** Search no longer finds its messages or it by name,
+    and the Send picker no longer offers it. The person is still your
+    connection: their profile shows ` Message `, and `m` there, picking
+    them in the New message picker, or, for Casey Lindqvist, `Enter` on
+    the congratulations notification opens their empty thread, as for any
+    connection you've never messaged. The first message creates a new
+    conversation at the top, as always. Nothing else changes: not your
+    connections, posts, notifications or the other conversations.
+- **No conversations:** deleting the last one leaves the list card with
+  its title and a dim `No conversations` where the first row's text would
+  start, as `No notifications` does, and the right side "Select a
+  conversation". `Enter`, `j`/`k`, `v`, `u` and `x` do nothing there, not
+  even a toast, and the footer is `n new  1-5 tabs  q quit`. `n` still
+  opens the New message picker, and the first message sent from it fills
+  the list again.
 
 ### Notifications
 
@@ -1274,8 +1388,8 @@ selected. The next key brought the footer
   "Notifications" for what follows from no longer being a connection).
 - **`n` and `Esc`** close the confirm and change nothing, with no toast.
   `Esc` doesn't close the profile; the next one does.
-- **Every other key does nothing** while the confirm is open (see "Remove
-  confirm" in "Key bindings").
+- **Every other key does nothing** while the confirm is open (see
+  "Confirms" in "Key bindings").
 - **Nothing undoes it but connecting again**, which in this app only ever
   reaches `◷ Pending`. An invitation accepted from its profile and then
   removed there goes 312 → 313 → 312 and ends up a suggestion, not an
@@ -1387,11 +1501,11 @@ struct Role         { title, company, years }
 | `feed: Vec<Card>` | the Home feed, top to bottom. A `Card { post: PostId, repost: bool }` is a post's own card or your repost of it. Every post has exactly one own card, in the order of `posts`, and reposts go in between |
 | `tab: Tab` | `Home`, `Network`, `Jobs`, `Messaging`, `Notifications` |
 | `mode: Mode` | `Browse`, `PostDetail { comment }`, `CommentBox { comment }`, `Composer`, `Reply` |
-| `post_sel`, `network_sel`, `job_sel`, `chat_sel`, `notif_sel` | one selection per list, kept while you visit other tabs. `post_sel` indexes `feed`. `job_sel` indexes `jobs`, not the filtered list. `notif_sel` is clamped when a notification is deleted, and is 0 with none left |
+| `post_sel`, `network_sel`, `job_sel`, `chat_sel`, `notif_sel` | one selection per list, kept while you visit other tabs. `post_sel` indexes `feed`. `job_sel` indexes `jobs`, not the filtered list. `notif_sel` is clamped when a notification is deleted, and `chat_sel` when a conversation is; each is 0 with none left |
 | `job_filter: JobFilter` | `All`, `Remote`, `Hybrid`, `OnSite` or `Saved`: which jobs the Jobs list shows. Not persisted, but kept like a selection |
 | `job_scroll` | lines of the Jobs details card scrolled off the top, never more than `job_scroll_max`. Back to 0 when the selected job changes, kept like a selection otherwise |
 | `job_scroll_max` | how far the selected job's details can scroll on the current screen, set by `fit_job_details` |
-| `open_chat: Option<usize>` | the thread shown in Messaging. `None` until you press Enter. Kept, hidden, while an empty thread covers it |
+| `open_chat: Option<usize>` | the thread shown in Messaging. `None` until you press Enter, and again once that conversation is deleted. Kept, hidden, while an empty thread covers it. Moved with its conversation when one above it is deleted or one is started at the top |
 | `new_chat: Option<&'static str>` | the connection whose empty thread is open (picked in the New message picker, or `m` on their profile, with no conversation yet). `Some` only in `Mode::Reply` on Messaging. The first message turns it into a conversation; `Esc` and `set_tab` drop it |
 | `draft`, `reply`, `comment_draft` | composer, reply box and comment box: each a `TextField`, the text and its cursor |
 | `search: Option<Search>` | `Some { query, selected }` while search is open. `query` is a `TextField`, `selected` indexes `App::search_hits` |
@@ -1399,7 +1513,7 @@ struct Role         { title, company, years }
 | `new_message: Option<NewMessagePicker>` | `Some { query, selected }` while the New message picker is open. `query` is the filter, a `TextField`, and `selected` indexes `App::connections` |
 | `reaction_bar: Option<Reaction>` | `Some(focus)` while the reaction bar is open over the selected post, `focus` being the focused name. Opened by `L` on Home (feed or post view) on your reaction, or `Like` |
 | `profile_page: Option<ProfilePage>` | `Some { name, post }` while a profile is open over the current tab and mode. `name` is whose (a member's or yours), `post` indexes `App::activity(name)` |
-| `remove_confirm: Option<&'static str>` | `Some(name)` while the "Remove … as a connection?" confirm is open over `name`'s profile (the open one). Opened by `x` on a connection's profile; `y`, `n` and `Esc` close it |
+| `confirm: Option<Confirm>` | `Some` while a y/n confirm is open; one field, so two can never be open at once. `RemoveConnection(name)`: "Remove … as a connection?" over `name`'s profile (the open one), opened by `x` on a connection's profile. `DeleteConversation(name)`: "Delete conversation with …?" over the Messaging list, `name` being whose conversation (the one under the cursor when `x` was pressed), a name rather than an index, so `chat_sel` and `open_chat` stay the only stored indexes into `conversations`; opened by `x` on the list. `y`, `n` and `Esc` close either. The variant gives the question (`question()`), the `y` hint's label (`yes()`: `remove` or `delete`) and what `y` does |
 | `status: Option<&'static str>` | toast text. Every toast is a fixed string. Cleared on the next key press |
 | `should_quit` | checked by the event loop in `main.rs` |
 
@@ -1525,7 +1639,7 @@ struct Role         { title, company, years }
   matched. A filter that is empty once trimmed lists every conversation.
 - **The New message picker sits on top of `mode`** too, after the Send
   picker in `on_key`'s order (search, the Send picker, the New message
-  picker, the reaction bar, the remove confirm, the profile, then the
+  picker, the reaction bar, the two confirms, the profile, then the
   mode). `n` opens it from
   `on_messaging_key`, so only on Messaging with the list focused, never
   over a profile or from the reply box. It leaves `tab`, `mode` and every
@@ -1571,13 +1685,37 @@ struct Role         { title, company, years }
   at index 0 of `conversations`, the headline from the member, then clears
   `new_chat` and sets `chat_sel` and `open_chat` to 0. Inserting at the
   front shifts every other conversation's index by one, as publishing
-  shifts `posts`. Indexes into `conversations` are stored in only two
+  shifts `posts`, and deleting one (below) shifts every row under it.
+  Indexes into `conversations` are stored in only two
   places, `chat_sel` and `open_chat`, and both are set to the new one.
+  The delete confirm holds a name, not an index, for that reason.
   Everything else that names a conversation by index is computed when
   asked (`search_hits`, `send_recipients`, `profile_action`,
   `conversation_of`), and the overlays whose `selected` indexes such a
   list (search, the Send picker) can't be open while the reply box has
-  focus. So nothing is left pointing at the wrong conversation.
+  focus, or while the delete confirm is open (it opens from the list with
+  no overlay open, and swallows `/`). So nothing is left pointing at the
+  wrong conversation.
+- **Marking read or unread** (`toggle_unread`, `u` on the Messaging list)
+  flips `unread` on `conversations[chat_sel]` and toasts "Marked as
+  unread" or "Marked as read". The badge is computed, so it follows.
+  Nothing else is touched: not `open_chat`, `mode`, `reply`, the order or
+  the messages. With no conversations it does nothing.
+- **Deleting a conversation** goes through the confirm. `x` on the
+  Messaging list sets `confirm = Some(Confirm::DeleteConversation(name))` for
+  `conversations[chat_sel]` and nothing else (nothing with none). `y`
+  closes it and calls `delete_conversation(name)`, which finds the row
+  with `conversation_of`, removes it and fixes the two stored indexes:
+  `chat_sel` keeps its value clamped to the list (0 when empty), as
+  deleting a notification clamps `notif_sel`, and `open_chat` keeps naming
+  the same conversation: unchanged when it was above the deleted row, one
+  less when it was below, `None` when it was the deleted one. Then it
+  toasts "Conversation deleted". The badge is computed, so it drops by 1
+  if the conversation was unread. `new_chat` is always `None` here, since
+  it is `Some` only in `Mode::Reply`, where `x` is typed. The member is
+  untouched (`connected` stays set), so `profile_action` gives
+  `NewMessage` and `message` an empty thread, as for any connection with
+  no conversation.
 - **Sending** (`send_post`) closes the picker and pushes a `Message` from you
   at age 0 onto the end of the recipient's messages, where the recipient is
   the selected row of the filtered list. The body is `Shared a post by
@@ -1680,13 +1818,16 @@ struct Role         { title, company, years }
   selected row's, so after `a` or `x` there and Esc, the list shows the same
   selection as `a` or `x` on the row would.
 - **Removing a connection** goes through the confirm. `x` on a profile
-  whose person `is_connection` sets `remove_confirm = Some(name)` and
+  whose person `is_connection` sets
+  `confirm = Some(Confirm::RemoveConnection(name))` and
   nothing else; on anyone else `x` goes to `act_on_network_item` as before
-  (ignoring a pending invitation, otherwise nothing). While the confirm is
-  open `on_key` sends every key but Ctrl-C to `on_remove_confirm_key`, so
-  nothing reaches the profile or the tab: `y` closes it and calls
-  `remove_connection(name)`, `n` and `Esc` close it, and everything else,
-  with Ctrl or Alt or not, does nothing. `remove_connection` clears
+  (ignoring a pending invitation, otherwise nothing). While either confirm
+  is open `on_key` sends every key but Ctrl-C to `on_confirm_key`, which
+  the two share, so nothing reaches the profile, the list or the tab: `y`
+  closes it and, by the variant, calls `remove_connection(name)` or
+  `delete_conversation(name)`, `n` and `Esc` close it, and everything else,
+  with Ctrl or Alt or not, does nothing. The footer is shared too
+  (`Confirm::question` and `Confirm::yes`, see "Layout"). `remove_connection` clears
   `connected`, takes 1 off `Profile::connections`, pushes
   `Suggestion { person, pending: false }` (the member's name, headline and
   `mutual`) onto the end of `suggestions`, unless they are already on My
@@ -1714,8 +1855,8 @@ struct Role         { title, company, years }
 **Global:** Ctrl-C quits from any mode, including the text boxes.
 
 Everywhere except the composer, the reply box, the comment box, search, the
-Send picker, the New message picker, the reaction bar and the remove
-confirm:
+Send picker, the New message picker, the reaction bar and the two
+confirms:
 
 | Key | Action |
 |---|---|
@@ -1750,11 +1891,17 @@ Per tab:
 | Messaging | `Enter` | open the selected conversation, mark it read, focus the reply box |
 | Messaging | `n` | open the New message picker over the list (from the list, not the reply box) |
 | Messaging | `v` | open the profile of the selected conversation's person (the one under the cursor, not the open thread), from the list |
+| Messaging | `u` | mark the selected conversation (under the cursor, not the open thread) unread: `●`, bold, badge +1, "Marked as unread"; on an unread one, read without opening it: badge −1, "Marked as read". Nothing else changes, the open thread included |
+| Messaging | `x` | ask to delete the selected conversation: the footer becomes `Delete conversation with <name>?  y delete  n cancel` and nothing changes until `y`. See "Confirms" below |
 | Notifications | `Enter` | open what the selected notification is about: a profile page over the tab (yours, or Ines Okonkwo's), which keeps the visit going, or a message to Casey Lindqvist with `Congratulations on 5 years, Casey!` in the reply box, which leaves the tab. Nothing on one about nothing |
 | Notifications | `x` | delete the selected notification: "Notification deleted", the next one (or the new last) selected, the other markers kept |
 
 `v` does nothing on Jobs and Notifications, and on a profile. `x` does
-nothing in the feed, on Jobs and on Messaging, not even a toast. `Enter`
+nothing in the feed and on Jobs, not even a toast. (Before conversation
+actions it did nothing on Messaging either.) `u` does nothing on Home
+(feed and post view), My Network, Jobs, Notifications and a profile, not
+even a toast. With no conversations left, `Enter`, `j`, `k`, `v`, `u` and
+`x` do nothing on Messaging, not even a toast; `n` still works. `Enter`
 does nothing on Jobs, and on Notifications on "You appeared in 12
 searches this week". With no notifications left, `x`, `Enter`, `j` and `k`
 do nothing there, not even a toast. `f` does
@@ -1766,14 +1913,14 @@ profile, not even a toast. On Jobs with an empty filtered list, `s`,
 `e`, `j`, `k`, `J` and `K` do nothing, not even a toast; `f` still works.
 
 **Profile:** keys go to the profile, never to the tab and mode under it, so
-`l`, `L`, `r`, `s`, `p`, `e`, `f`, `J`, `K`, `v` and `n` do nothing there.
+`l`, `L`, `r`, `s`, `p`, `e`, `f`, `J`, `K`, `v`, `n` and `u` do nothing there.
 
 | Key | Action |
 |---|---|
 | `j`/`↓`, `k`/`↑` | move through Activity, stopping at both ends |
 | `Enter` | go to the selected Activity post: Home, on the post's own card (never a repost), in the post view with its first comment selected, the route a search jump to a comment takes. Nothing with no Activity |
 | `a` / `x` | accept / ignore their pending invitation, exactly as on My Network (same toasts, connections, badge and clamped `network_sel`). The profile stays open: accepted, it shows `1st` and ` Message `; ignored, `2nd` and no action |
-| `x` | on a connection's profile (with ` Message `), ask to remove them: the footer becomes `Remove <name> as a connection?  y remove  n cancel` and nothing changes until `y`. See "Remove confirm" below |
+| `x` | on a connection's profile (with ` Message `), ask to remove them: the footer becomes `Remove <name> as a connection?  y remove  n cancel` and nothing changes until `y`. See "Confirms" below |
 | `c` | connect to / withdraw from their suggestion, as on My Network. The button follows at once |
 | `m` | message them (`message`): your conversation with them opens as `Enter` on Messaging opens it (`open_conversation`: Messaging, marked read, reply draft cleared, reply box focused); a connection without one gets an empty thread on Messaging, exactly as picking them in the New message picker does. That includes an invitation you've just accepted there. Nothing on a pending invitation, a suggestion or your own profile |
 | `Esc` | close the profile, back to exactly the tab, mode and selections it was opened from (on Notifications, with the visit's markers) |
@@ -1819,7 +1966,7 @@ Outside the text boxes `←`, `→`, `Home`, `End` and `Delete` do nothing, as
 before.
 
 **Composer:** every printable key, including `q`, `j`, `k`, `J`, `K`, `l`, `L`,
-`1`-`5`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `v`, `m` and `n`, is typed, and the text
+`1`-`5`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `v`, `m`, `n` and `u`, is typed, and the text
 edits as above. `Enter` publishes the draft as edited
 and toasts "Post published", or toasts "Write something first" and stays open
 when the draft is empty or only whitespace. `Esc` discards the draft. `↑`,
@@ -1827,8 +1974,9 @@ when the draft is empty or only whitespace. `Esc` discards the draft. `↑`,
 
 **Search:** a text box like the composer. Every printable key without Ctrl
 or Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `L`, `p`, `a`, `x`, `c`,
-`s`, `e`, `f`, `r`, `v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (`J`/`K` on Jobs don't
-scroll, `f` doesn't filter, and `n` over Messaging opens no picker). The query edits as in "Text boxes" above; `Backspace` at the
+`s`, `e`, `f`, `r`, `v`, `m`, `n`, `u`, `/` and `1`-`5`, and does nothing else (`J`/`K` on Jobs don't
+scroll, `f` doesn't filter, and `n`, `u` and `x` over Messaging open no
+picker, mark nothing and delete nothing). The query edits as in "Text boxes" above; `Backspace` at the
 start, on an empty query too, does nothing (search stays open). `↓`/`↑`
 move through the results, stopping at both ends. Any change to the query
 selects the first result again; only a real change counts, so moving the
@@ -1852,7 +2000,7 @@ nothing (Ctrl-C still quits).
 
 **Comment box:** a text box like search. Every printable key without Ctrl or
 Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `L`, `c`, `x`, `p`, `f`, `r`,
-`v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (no quit, comment move, like, delete,
+`v`, `m`, `n`, `u`, `/` and `1`-`5`, and does nothing else (no quit, comment move, like, delete,
 repost, composer, search or tab switch). The draft edits as in "Text boxes"
 above, and `←`/`→` move the cursor, not the selected comment; `Backspace` at
 the start, on an empty draft too, does nothing (the box keeps focus).
@@ -1865,7 +2013,7 @@ nothing (Ctrl-C still quits).
 
 **Send picker:** a text box like search. Every printable key without Ctrl
 or Alt is typed into the filter, including `q`, `j`, `k`, `J`, `K`, `l`, `L`, `c`,
-`x`, `p`, `s`, `f`, `r`, `v`, `m`, `n`, `/` and `1`-`5`, and does nothing else (no
+`x`, `p`, `s`, `f`, `r`, `v`, `m`, `n`, `u`, `/` and `1`-`5`, and does nothing else (no
 quit, tab switch, move, like, comment box, delete, repost, composer or search). The filter edits as in
 "Text boxes" above; `Backspace` at the start, on an empty filter too, does
 nothing (the picker stays open). `↓`/`↑` move through the recipients,
@@ -1879,9 +2027,9 @@ the arrows included, do nothing (Ctrl-C still quits).
 
 **New message picker:** a text box like the Send picker. Every printable
 key without Ctrl or Alt is typed into the filter, including `q`, `j`, `k`,
-`J`, `K`, `l`, `L`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `p`, `v`, `m`, `n`, `/` and
-`1`-`5`, and does nothing else (no quit, tab switch, move, profile, search
-or second picker). The filter edits as in "Text boxes" above; `Backspace`
+`J`, `K`, `l`, `L`, `a`, `x`, `c`, `s`, `e`, `f`, `r`, `p`, `v`, `m`, `n`, `u`, `/` and
+`1`-`5`, and does nothing else (no quit, tab switch, move, profile, search,
+second picker, mark or delete). The filter edits as in "Text boxes" above; `Backspace`
 at the start, on an empty filter too, does nothing (the picker stays open).
 `↓`/`↑` move through your connections, stopping at both ends, and any
 change to the filter selects the first one again, while moving the
@@ -1894,7 +2042,7 @@ closes it, discards the filter and changes nothing else. `Tab`, `BackTab`
 and every Ctrl- or Alt-modified key, the arrows included, do nothing
 (Ctrl-C still quits).
 
-**Reply box:** printable keys, `J`, `K`, `L`, `f`, `r`, `v`, `m` and `n` included, are typed the same way, and the
+**Reply box:** printable keys, `J`, `K`, `L`, `f`, `r`, `v`, `m`, `n`, `u`, `x` and `y` included, are typed the same way (in an empty thread's too), and the
 reply edits as in "Text boxes" above. `Enter` appends the reply as edited
 (trimmed) to the thread as yours, clears the box and keeps focus; in an
 empty thread the first one creates the conversation at the top of the list
@@ -1920,22 +2068,25 @@ key, the arrows, `Enter` and `Esc` included. Ctrl-C still quits. The
 feed selection, the selected comment and the mode are the same after the
 bar closes as before it opened.
 
-**Remove confirm:** open over a connection's profile after `x`, it takes
-every key but Ctrl-C (`on_remove_confirm_key`), like the reaction bar, and
-changes nothing until `y`:
+**Confirms:** the remove confirm, open over a connection's profile
+after `x`, and the delete confirm, open over the Messaging list after
+`x`, take every key but Ctrl-C (`on_confirm_key`, which they share),
+like the reaction bar, and change nothing until `y`:
 
-| Key | Action |
-|---|---|
-| `y` | remove the connection and close the confirm: `2nd`, connections −1, the last "People you may know" suggestion (`+ Connect`), "Connection removed". The profile stays open on the same Activity post |
-| `n` / `Esc` | close the confirm and change nothing, with no toast. `Esc` doesn't close the profile |
+| Confirm | Key | Action |
+|---|---|---|
+| Remove | `y` | remove the connection and close the confirm: `2nd`, connections −1, the last "People you may know" suggestion (`+ Connect`), "Connection removed". The profile stays open on the same Activity post |
+| Remove | `n` / `Esc` | close the confirm and change nothing, with no toast. `Esc` doesn't close the profile |
+| Delete | `y` | delete the conversation and close the confirm: gone from the list, the next row under the cursor (or the new last), the open thread still open unless it was the one deleted, the badge −1 if it was unread, "Conversation deleted" |
+| Delete | `n` / `Esc` | close the confirm and change nothing, with no toast |
 
-Every other key does nothing, including `q`, `x`, `m`, `c`, `a`,
+Every other key does nothing, including `q`, `x`, `u`, `m`, `c`, `a`,
 `j`/`k`, `↑`/`↓`, `Enter`, `/`, `1`-`5`, `Tab`/`Shift-Tab`, `v`, `Y` and
 `N`, and so does every Ctrl- or Alt-modified key, `y`, `n` and `Esc`
-included. Ctrl-C still quits. `x`, `y` and `n` are still typed in the
-composer, the comment box, the reply box, search (over a profile too),
-the Send picker and the New message picker, which never open the
-confirm.
+included. Ctrl-C still quits. `u`, `x`, `y` and `n` are still typed in the
+composer, the comment box, the reply box, search (over a profile and over
+Messaging too), the Send picker and the New message picker, which never
+open a confirm.
 
 ## Files
 
@@ -1998,9 +2149,9 @@ normal screen. The injected panic was then removed.
 
 ## Testing
 
-292 unit tests, run with `cargo test` (about 25 s):
+313 unit tests, run with `cargo test` (about 25 s):
 
-- **`app.rs`** (160), on the seed data:
+- **`app.rs`** (174), on the seed data:
   - Like adds 1 to reactions and a second press restores the count.
   - The post view opens on Enter, `j`/`k` walk its comments, and Esc returns
     to the same post. Switching tabs closes it.
@@ -2494,7 +2645,7 @@ normal screen. The injected panic was then removed.
       and no reaction.
   - Removing a connection, with `world` as the "nothing else changed"
     check:
-    - `x` on Maren Holt's profile opens the confirm (`remove_confirm` hers)
+    - `x` on Maren Holt's profile opens the confirm (`RemoveConnection`, hers)
       and changes nothing: `world`, the suggestions, the profile and its
       post, `1st`, 312, `Message(0)`, no toast.
     - `y` (with a second post of hers selected): the confirm closed,
@@ -2542,7 +2693,61 @@ normal screen. The injected panic was then removed.
     - `xyn` is typed in the composer, the comment box, the reply box,
       search, the Send picker, the New message picker and search over
       Maren Holt's profile, opening no confirm and removing nobody.
-- **`ui.rs`** (132), rendering into a `TestBackend`:
+  - Conversation actions, with `world` as the "nothing else changed"
+    check where nothing should change:
+    - `u` on Ines Okonkwo (read): unread, badge 3, "Marked as unread",
+      and the snapshot (`chat_sel` 2, `open_chat` `None`), the order,
+      every message and the three drafts unchanged; `u` again: read,
+      badge 2, "Marked as read". With her thread open and the cursor on
+      Maren Holt (unread), `u` marks Maren read without opening her
+      (badge 1, `open_chat` still 2, `Browse`). `u` on the open thread
+      makes it unread and leaves it open; `Enter` marks it read again.
+    - `x` on Maren Holt opens the confirm (`DeleteConversation`, hers)
+      and changes nothing in `world` or any message, no
+      toast; on Felix Abernathy's row it asks about him. `n` and `Esc`
+      each close it and change nothing, no toast, and `x` asks again.
+    - With the confirm open (Ravi Tenorio, Ines's thread open), `q`, `x`,
+      `u`, `j`, `k`, `↓`, `↑`, `Enter`, `v`, `/`, `m`, `Y`, `N`, space,
+      `Tab`, `BackTab`, `Backspace`, `1`-`5`, and Ctrl and Alt `y`, `n`,
+      `Esc`, `q`, `Enter` and `x` each leave the confirm open, `world`,
+      the four conversations and the toast alone, open nothing and quit
+      nothing. Ctrl-C quits.
+    - Deleting with Ines Okonkwo's thread (row 2) open: Felix, below and
+      last, moves the cursor up to 2 and leaves `open_chat` 2; Ravi, above,
+      leaves the cursor on 1 (Ines slid under it), `open_chat` 1, still
+      Ines, badge 1; Ines herself makes `open_chat` `None` with Felix under
+      the cursor, the others' messages and flags as in the seed. Each
+      toasts "Conversation deleted".
+    - The example in "Messaging": Ines open, `kk`, `x`, `y` gives Ravi,
+      Ines, Felix, `chat_sel` 0, `open_chat` 1, badge 1, Browse, the draft
+      unchanged, and Maren still a connection at 312.
+    - After deleting Maren's conversation: `caching write-up` finds
+      nothing and `maren` no conversation; the Send picker lists Ravi,
+      Ines and Felix and nothing for `maren`; her profile offers
+      `NewMessage` and `m` opens her empty thread with three
+      conversations, and `Hi again` puts her conversation back on top,
+      selected and open; the New message picker opens her empty thread
+      too. Casey Lindqvist's congratulations, sent and then deleted (his
+      was the open thread, so `open_chat` is `None`), give his empty
+      thread with the draft again from the notification. Maren removed as
+      a connection, then her conversation deleted: `Suggestion(4)`, not in
+      `connections`, and `message` changes nothing.
+    - A conversation started with Tobias Ferreira-Lund (row 0), then Ravi
+      Tenorio (row 2) deleted: `open_chat` still 0 (Tobias), Ines under
+      the cursor, and his thread still takes a reply.
+    - All four deleted: `chat_sel` 0, `open_chat` `None`, badge 0; `Enter`,
+      `j`, `k`, `↓`, `↑`, `v`, `u`, `x` and `y` change nothing, toast
+      nothing and open no confirm, profile or reply box. `n` opens the
+      picker, Ravi Tenorio's empty thread opens, and `Coffee?` makes his
+      the only conversation, selected and open.
+    - `uxyn` is typed in the reply box and `ux` in an empty thread's,
+      search over Messaging, the composer, the comment box, the Send
+      picker and the New message picker, marking and deleting nothing.
+      `u` changes nothing (`world`, the profile, no toast or confirm, the
+      five notifications) in the feed, the post view, on My Network, Jobs,
+      Notifications and profiles from Home and Messaging, and `x` nothing
+      in the feed and on Jobs.
+- **`ui.rs`** (139), rendering into a `TestBackend`:
   - The helpers `age`, `thousands`, `count`, `wrap`, `hard_wrap`,
     `truncate` and `first_visible`, plus `width_of`, `head` and `tail`
     (`around_cursor` and `wrap_with_cursor` under "Cursor rendering"). The
@@ -2981,8 +3186,8 @@ normal screen. The injected panic was then removed.
       box; the badge is still 2, and his profile's footer reads
       `enter open  m message  x remove  esc back  1-5 tabs  q quit`.
     - Footers at 80×24: Messaging
-      `j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit`
-      (68 columns), the picker `type filter  ↑/↓ move  enter open  esc cancel`
+      `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`
+      (76 columns; 68 before conversation actions), the picker `type filter  ↑/↓ move  enter open  esc cancel`
       and the same plus `←/→ cursor` with text (also with no match), an
       empty thread's reply box exactly as any reply box, and an accepted
       invitation's profile `m message  x remove  esc back  1-5 tabs  q quit`; all
@@ -3136,6 +3341,53 @@ normal screen. The injected panic was then removed.
       equal to the profile with the confirm closed (so every card keeps
       its border exactly as the profile draws it), the footer the question
       and hints cut on the right, and no double-width cell.
+
+  - Conversation actions:
+    - The delete confirm on Maren Holt at 120×30 and 80×24: the footer row
+      reads exactly ` Delete conversation with Maren Holt?  y delete  n cancel `,
+      the question's cells white on `BLUE` and bold, then each hint cell
+      as `hints_line` gives it, not on blue; every other row equals the
+      list with the confirm closed, `▌● Maren Holt` included. After `n`,
+      and after `Esc`, the screen equals the list's.
+    - Messaging footers at 80×24, exactly: the seed (Maren unread)
+      `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`
+      (76), Ines (read) and Maren after `u`
+      `j/k move  enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`
+      (78), one left `enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`
+      (68) and none `n new  1-5 tabs  q quit` (25); all single width.
+      `tab next` is gone and `Tab` still switches. No `u` hint on a reply
+      box, an empty thread, the New message picker, Home, a profile or
+      Notifications, and `x delete` only on Notifications besides.
+      The confirm for each seed conversation and a started one with
+      Tobias Ferreira-Lund reads
+      `Delete conversation with <name>?  y delete  n cancel`, at most 80
+      and single width; the widest is Tobias's, 68.
+    - Every key those footers name changes the 120×30 screen or quits (for
+      the seed, a read row, Ines's thread open, one left, none and the
+      confirm), and the ones left out don't: `j`/`k` with one, and `j`,
+      `k`, `Enter`, `u`, `x` and `v` with none.
+    - `u` on Ines Okonkwo at 120×30 and 80×24: `▌● Ines Okonkwo`, her name
+      bold and white, `(3)` in the header and the toast
+      ` Marked as unread `; `u` again: `▌  Ines Okonkwo` and
+      ` Marked as read `.
+    - After the example's delete at 120×30 and 80×24: no Maren Holt,
+      `▌● Ravi Tenorio`, Ines's and Felix's rows, Ines's thread titled on
+      the right, `(1)` and ` Conversation deleted `. Deleting the open
+      thread shows "Select a conversation" with Felix under the cursor.
+    - With none, at 120×30 and 80×24: the title kept, `No conversations`
+      on the first row inside, dim, where a row's text starts, no bar or
+      `●`, "Select a conversation" on the right, no Messaging badge, and
+      the footer `n new  1-5 tabs  q quit`. A message sent from the
+      picker brings back a row, `▌  Ravi Tenorio` / `You: Coffee?`.
+    - The delete confirm on Maren Holt, on Felix Abernathy under Ines's
+      thread and on a started conversation with Tobias, at every size from
+      1×1 to 140×40: no panic, every cell above the footer equal to the
+      list with the confirm closed, the footer the question and hints cut
+      on the right. No conversations (with and without the toast), one
+      left, and Tobias's empty thread over no conversations, at every size
+      from 1×1 to 140×40: no panic, the list card and the thread card
+      have every row starting and ending with their border at exactly
+      their width, and no double-width cell.
 
 These were checked by breaking the code on purpose and restoring it:
 case-sensitive matching fails 8 tests (including the `BRIGHT` one), taking
@@ -3586,6 +3838,93 @@ not a thread. `4`, `Enter` on Maren Holt's conversation, a typed reply and
 `Enter` put `Jordan Vale · now` and the reply at the bottom of her thread
 and `You: Still happy to pair o…` on her row. After `q`,
 `#{alternate_on}` was 0 and `#{cursor_flag}` 1.
+
+For conversation actions, each break was caught and then restored. Not
+shifting `open_chat` when a row above it is deleted fails 3
+(`deleting_above_at_and_below_the_open_thread`,
+`deleting_maren_with_ines_open_keeps_ines_open` and
+`deleting_a_conversation_shows_what_is_left`); keeping `open_chat` on the
+deleted row fails 4, including
+`a_deleted_congratulations_conversation_gives_casey_an_empty_thread_again`;
+not clamping `chat_sel` fails 3, including
+`no_conversations_says_so_under_the_title`; letting Ctrl- or
+Alt-modified keys through the shared `on_confirm_key` fails both
+`the_confirm_swallows_every_other_key` and
+`the_delete_confirm_swallows_every_other_key`; making `u` act on the
+open thread instead of the row under the cursor fails
+`u_marks_an_unread_conversation_read_without_opening_it`; deleting on
+`x` with no confirm fails 10, including
+`x_asks_before_deleting_a_conversation` and
+`the_delete_confirm_footer_is_the_question_then_its_hints`; always
+hinting `u unread` fails 3, including
+`messaging_footers_name_only_what_works`; always hinting `j/k move` fails
+3, including `every_key_the_messaging_footer_names_does_something`; and
+not drawing `No conversations` fails
+`no_conversations_says_so_under_the_title`.
+
+Existing tests changed with conversation actions, and only where it
+forced them: the Messaging list's footer lost `tab next` and gained
+`u read  x delete`, which changed the expected seed footer in
+`profile_hints_and_labels` and `new_message_footers_fit_80_columns` (and
+its width there, 76 instead of 68). No test held `x` doing nothing on
+Messaging, so none had to change for that. Both confirms then became one
+field, `confirm: Option<Confirm>`, in place of `remove_confirm` (and a
+second `delete_confirm` field), so the type can't hold two open
+confirms, and the question moved from `ui::confirm_question` to
+`Confirm::question`. That changed the remove confirm's tests
+mechanically, and nothing else in them: `app.remove_confirm == Some(name)`
+became `app.confirm == Some(Confirm::RemoveConnection(name))` (and
+`None` stayed `None`) in `accepting_on_a_profile_makes_them_first_degree`,
+`an_invitation_accepted_then_removed_is_a_suggestion`,
+`c_on_a_suggestions_profile_connects_and_withdraws`,
+`n_and_esc_close_the_confirm_and_change_nothing`,
+`the_confirm_swallows_every_other_key`,
+`x_does_nothing_where_there_is_no_connection_to_remove`,
+`x_on_a_connections_profile_asks_first`,
+`x_y_and_n_are_typed_in_every_text_box` and
+`y_removes_the_connection_and_keeps_the_profile_open`, and
+`confirm_question(name)` became `Confirm::RemoveConnection(name).question()`
+in `every_remove_confirm_footer_fits_80_columns` and
+`the_remove_confirm_renders_at_every_size` (which also checks the open
+confirm with `matches!`). `every_hint_set_fits_80_columns`
+still counts 33 sets: `every_state`'s Messaging state has the new seed
+set in place of the old one. The delete confirm and the empty list
+aren't in `every_state`, for the remove confirm's reason and to leave
+that count alone; they have tests of their own.
+
+After conversation actions, the binary was run in an 80×24 private tmux
+session (`tmux -L wdelete`): `4`, `jj`, `Enter`, `Esc` and `kk` showed
+the list with Ines Okonkwo's thread open and the footer
+`j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`,
+and `x` the confirm capture in "Messaging" (the screen above the footer
+unchanged). `q`, `j` and `2` left it exactly as it was. `y` showed Ravi
+Tenorio, Ines Okonkwo and Felix Abernathy, her thread still open,
+`4 Messaging (1)` and `Conversation deleted`, then the footer with
+`u unread`; `j` and `u` gave her row the `●` back, `(2)` and
+`Marked as unread`. Three more `x` and `y` left `No conversations`, no
+badge and `n new  1-5 tabs  q quit`, and `Enter` and `u` did nothing. In a
+second session `n`, `ravi`, `Enter`, `Hi` and `Enter` from the empty list
+put `Ravi Tenorio  now` / `You: Hi` back in the list with his thread
+open. In a third, run from a shell (`tmux -L wdelete3`), `4`, `x` and
+`n`, then `x` and `Esc`, changed nothing, and `x` and `y` deleted Maren
+Holt's conversation; after `q` `stty -a` matched its output from before
+launch, `#{alternate_on}` was 0 and `#{cursor_flag}` 1. After the two
+confirms became one `confirm: Option<Confirm>`, the walk was repeated
+with `cargo run` in an 80×24 session (`tmux -L wconvo`): `4`, `jj` and
+`u` gave Ines Okonkwo the `●`, `(3)` and `Marked as unread`, and `u`
+took them away with `Marked as read`; `x` asked
+`Delete conversation with Ines Okonkwo?  y delete  n cancel` with every
+row above the footer unchanged, `q`, `j`, `2`, `u`, `Tab` and `Enter`
+left it as it was, and `n`, and `x` then `Esc`, each gave back the
+screen from before `x` exactly. `Enter`, `Esc`, `x` and `y` deleted her
+open conversation, with Felix Abernathy under the cursor and "Select a
+conversation" on the right; three more `x` and `y` left
+`No conversations` and `n new  1-5 tabs  q quit`, where `Enter`, `k`,
+`v`, `u`, `x` and `y` changed nothing. `n`, `ines`, `Enter`, `Hi again`
+and `Enter` opened her empty thread and then put her conversation first,
+and `Esc` showed
+`enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`.
+After `q`, `#{alternate_on}` was 0 and `#{cursor_flag}` 1.
 
 ## Ideas
 

@@ -532,9 +532,9 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
     if app.reaction_bar.is_some() {
         return vec![("←/→", "choose"), ("enter", "react"), ("esc", "cancel")];
     }
-    if app.remove_confirm.is_some() {
-        // After the question, which `render_footer` draws (`confirm_question`).
-        return vec![("y", "remove"), ("n", "cancel")];
+    if let Some(confirm) = app.confirm {
+        // After the question, which `render_footer` draws.
+        return vec![("y", confirm.yes()), ("n", "cancel")];
     }
     if let Some(page) = &app.profile_page {
         return profile_hints(app, page);
@@ -594,17 +594,38 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
         ],
         // `f filter` took `tab next`'s place; see `jobs_hints`.
         (Tab::Jobs, Mode::Browse) => jobs_hints(app),
-        (Tab::Messaging, Mode::Browse) => vec![
-            ("j/k", "move"),
-            ("enter", "open"),
-            ("n", "new"),
-            ("v", "profile"),
-            ("tab", "next"),
-            ("1-5", "tabs"),
-            ("q", "quit"),
-        ],
+        // `u` and `x` took `tab next`'s place; see `messaging_hints`.
+        (Tab::Messaging, Mode::Browse) => messaging_hints(app),
         (Tab::Notifications, Mode::Browse) => notifications_hints(app),
     }
+}
+
+/// The Messaging list's hints, from the list and the conversation under the
+/// cursor. `u unread` and `x delete` took `tab next`'s place, as `f filter`
+/// did on Jobs: with all three the set would be 88 columns. `Tab` still
+/// works. `u` says what it will do to the conversation under the cursor:
+/// `u read` on an unread one, `u unread` on a read one. `n new` stays right
+/// after `enter open`, the two ways to open a thread, and `u` and `x`, which
+/// act on the row, follow. `j/k move` needs two conversations, as on
+/// Notifications. With none, only `n new  1-5 tabs  q quit` is left, since
+/// `Enter`, `j`, `k`, `u`, `x` and `v` do nothing there.
+fn messaging_hints(app: &App) -> Vec<(&'static str, &'static str)> {
+    let mut hints = Vec::new();
+    if app.conversations.len() >= 2 {
+        hints.push(("j/k", "move"));
+    }
+    match app.conversations.get(app.chat_sel) {
+        Some(chat) => hints.extend([
+            ("enter", "open"),
+            ("n", "new"),
+            ("u", if chat.unread { "read" } else { "unread" }),
+            ("x", "delete"),
+            ("v", "profile"),
+        ]),
+        None => hints.push(("n", "new")),
+    }
+    hints.extend([("1-5", "tabs"), ("q", "quit")]);
+    hints
 }
 
 /// The Notifications hints, from the list and the selected notification:
@@ -743,12 +764,6 @@ fn hints_line(hints: &[(&'static str, &'static str)]) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The remove confirm's question, `Remove Maren Holt as a connection?`,
-/// which the footer shows in the toast style before its hints.
-fn confirm_question(name: &str) -> String {
-    format!("Remove {name} as a connection?")
-}
-
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let toast = |text: &str| {
         Span::styled(
@@ -756,10 +771,12 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             Style::new().fg(Color::White).bg(BLUE).bold(),
         )
     };
-    let line = match (app.status, app.remove_confirm) {
+    // An open confirm's question goes first, in the toast style, then its
+    // hints (`Confirm::question`, `hints`).
+    let line = match (app.status, app.confirm) {
         (Some(status), _) => Line::from(toast(status)),
-        (None, Some(name)) => {
-            let mut spans = vec![toast(&confirm_question(name))];
+        (None, Some(confirm)) => {
+            let mut spans = vec![toast(&confirm.question())];
             spans.extend(hints_line(&hints(app)).spans);
             Line::from(spans)
         }
@@ -2464,6 +2481,8 @@ fn thread_areas(inner: Rect) -> [Rect; 4] {
     [head, rule, messages, reply]
 }
 
+const NO_CONVERSATIONS: &str = "No conversations";
+
 fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
     let [list_area, thread_area] = messaging_areas(area);
 
@@ -2471,6 +2490,17 @@ fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(list_area);
     frame.render_widget(block, list_area);
     let width = usize_of(inner.width.saturating_sub(1));
+    if app.conversations.is_empty() {
+        // Indented one column, where a row's selection bar would be, as
+        // `No notifications` is.
+        frame.render_widget(
+            Line::styled(
+                format!(" {}", truncate(NO_CONVERSATIONS, width)),
+                Style::new().fg(DIM),
+            ),
+            inner,
+        );
+    }
     let items = app
         .conversations
         .iter()
@@ -2668,6 +2698,7 @@ mod tests {
     use ratatui::crossterm::event::KeyModifiers;
 
     use super::*;
+    use crate::app::Confirm;
 
     fn press(app: &mut App, code: KeyCode) {
         app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
@@ -6338,7 +6369,7 @@ mod tests {
                     press(&mut app, KeyCode::Char('4'));
                     app
                 },
-                "j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit",
+                "j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit",
             ),
             (
                 network_profile(0, ""),
@@ -7823,7 +7854,7 @@ mod tests {
         let cases = [
             (
                 in_box(&[KeyCode::Char('4')], "", &[]),
-                "j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit",
+                "j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit",
             ),
             (
                 in_box(NEW_MESSAGE, "", &[]),
@@ -7861,7 +7892,7 @@ mod tests {
         }
         assert_eq!(
             hints_line(&hints(&in_box(&[KeyCode::Char('4')], "", &[]))).width(),
-            68
+            76
         );
         // `n new` is only on the Messaging list: not on a thread's reply box,
         // another tab or a profile.
@@ -9226,15 +9257,17 @@ mod tests {
             app.profile_page = Some(ProfilePage { name, post: 0 });
             type_str(&mut app, keys);
             press(&mut app, KeyCode::Char('x'));
-            assert_eq!(app.remove_confirm, Some(name));
+            assert_eq!(app.confirm, Some(Confirm::RemoveConnection(name)));
             let footer = footer_at_80(&app);
             assert_eq!(
                 footer,
                 format!("Remove {name} as a connection?  y remove  n cancel"),
             );
-            let width = width_of(&confirm_question(name)) + 2 + hints_line(&hints(&app)).width();
+            let width = width_of(&Confirm::RemoveConnection(name).question())
+                + 2
+                + hints_line(&hints(&app)).width();
             assert!(width <= 80, "{name}: {width}");
-            assert_single_width("confirm", &confirm_question(name));
+            assert_single_width("confirm", &Confirm::RemoveConnection(name).question());
             if width > widest.0 {
                 widest = (width, footer);
             }
@@ -9352,7 +9385,10 @@ mod tests {
             }),
         ];
         for (name, app, _) in &states {
-            assert!(app.remove_confirm.is_some(), "{name}");
+            assert!(
+                matches!(app.confirm, Some(Confirm::RemoveConnection(_))),
+                "{name}"
+            );
         }
         std::thread::scope(|scope| {
             for (name, app, closed) in &states {
@@ -9386,12 +9422,464 @@ mod tests {
                             assert!(
                                 format!(
                                     " {}  y remove  n cancel ",
-                                    confirm_question(app.remove_confirm.expect("open"))
+                                    app.confirm.expect("open").question()
                                 )
                                 .starts_with(footer.trim_end()),
                                 "{name} at {width}x{height}: {footer:?}"
                             );
                             for cell in a.content() {
+                                assert!(Span::raw(cell.symbol()).width() <= 1, "{name}");
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- Conversation actions
+
+    /// Messaging, with the list focused, after `keys` (`\n` is Enter, `\u{1b}`
+    /// Esc). A toast is kept.
+    fn messaging_after(keys: &str) -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('4'));
+        for ch in keys.chars() {
+            press(
+                &mut app,
+                match ch {
+                    '\n' => KeyCode::Enter,
+                    '\u{1b}' => KeyCode::Esc,
+                    ch => KeyCode::Char(ch),
+                },
+            );
+        }
+        app
+    }
+
+    /// The same, with the toast cleared, as the next key would clear it.
+    fn quiet_messaging_after(keys: &str) -> App {
+        let mut app = messaging_after(keys);
+        app.status = None;
+        app
+    }
+
+    #[test]
+    fn the_delete_confirm_footer_is_the_question_then_its_hints() {
+        let closed = messaging_after("");
+        let app = messaging_after("x");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let buf = buffer(&app, width, height);
+            let y = height - 1;
+            let question = " Delete conversation with Maren Holt? ";
+            let hints = " y delete  n cancel ";
+            let row = text_between(&buf, y, 0, width);
+            assert_eq!(
+                row.trim_end(),
+                format!("{question}{hints}").trim_end(),
+                "{width}x{height}"
+            );
+            let q = u16::try_from(question.len()).expect("short");
+            // The question in the toast style.
+            for x in 0..q {
+                let cell = &buf[(x, y)];
+                assert_eq!(
+                    (cell.fg, cell.bg),
+                    (Color::White, BLUE),
+                    "{width}x{height} {x}"
+                );
+                assert!(cell.modifier.contains(Modifier::BOLD), "{x}");
+            }
+            // Then the hints, styled as every footer's.
+            let want = hints_line(&[("y", "delete"), ("n", "cancel")]);
+            let mut x = q;
+            for span in &want.spans {
+                for ch in span.content.chars() {
+                    let cell = &buf[(x, y)];
+                    assert_eq!(cell.symbol(), ch.to_string(), "{x}");
+                    assert_eq!(cell.fg, span.style.fg.expect("colored"), "{x}");
+                    assert_ne!(cell.bg, BLUE, "{x}: not in the toast");
+                    x += 1;
+                }
+            }
+            // The rest of the screen is Messaging as it was, Maren Holt
+            // still listed and selected.
+            assert_eq!(
+                above_footer(&app, width, height),
+                above_footer(&closed, width, height),
+                "{width}x{height}"
+            );
+            assert!(
+                screen(&app, width, height).contains("▌● Maren Holt"),
+                "{width}x{height}"
+            );
+        }
+        // n, and Esc, give back the list's footer.
+        for keys in ["xn", "x\u{1b}"] {
+            let app = messaging_after(keys);
+            assert_eq!(screen(&app, 120, 30), screen(&closed, 120, 30), "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn messaging_footers_name_only_what_works() {
+        let cases = [
+            // Maren Holt, unread, under the cursor.
+            (
+                quiet_messaging_after(""),
+                "j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit",
+                76,
+            ),
+            // Ines Okonkwo, read.
+            (
+                quiet_messaging_after("jj"),
+                "j/k move  enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit",
+                78,
+            ),
+            // Maren Holt marked read: the hint follows.
+            (
+                quiet_messaging_after("u"),
+                "j/k move  enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit",
+                78,
+            ),
+            // One conversation left: nothing to move to.
+            (
+                quiet_messaging_after("xyxyxy"),
+                "enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit",
+                68,
+            ),
+            // None: only `n` acts on the list.
+            (
+                quiet_messaging_after("xyxyxyxy"),
+                "n new  1-5 tabs  q quit",
+                25,
+            ),
+        ];
+        for (app, want, width) in &cases {
+            assert_eq!(footer_at_80(app), *want);
+            assert_eq!(hints_line(&hints(app)).width(), *width, "{want}");
+            for (key, what) in hints(app) {
+                assert_single_width("messaging hints", key);
+                assert_single_width("messaging hints", what);
+            }
+        }
+        // `tab next` made room for `u` and `x`; `Tab` still works.
+        let mut app = quiet_messaging_after("");
+        assert!(!hints(&app).contains(&("tab", "next")));
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(app.tab, Tab::Notifications);
+        // `u` and `x` are only on the list: not on a thread's reply box, an
+        // empty thread's, the New message picker, another tab or a profile.
+        let elsewhere = [
+            quiet_messaging_after("\n"),
+            quiet_messaging_after("n"),
+            in_box(NEW_THREAD, "", &[]),
+            App::new(),
+            quiet_messaging_after("v"),
+            notifications_after(""),
+        ];
+        for app in &elsewhere {
+            let keys: Vec<&str> = hints(app).iter().map(|h| h.0).collect();
+            assert!(!keys.contains(&"u"), "{keys:?}");
+            assert!(
+                !hints(app).contains(&("x", "delete")) || app.tab == Tab::Notifications,
+                "{keys:?}"
+            );
+        }
+
+        // The confirm, for everyone you can have a conversation with now and
+        // a started one.
+        let mut widest = (0, String::new());
+        let mut apps: Vec<App> = (0..4)
+            .map(|row| quiet_messaging_after(&"j".repeat(row)))
+            .collect();
+        apps.push({
+            let mut app = in_box(NEW_THREAD, "Hi", &[KeyCode::Enter, KeyCode::Esc]);
+            app.status = None;
+            app
+        });
+        for mut app in apps {
+            let name = app.conversations[app.chat_sel].name;
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(app.confirm, Some(Confirm::DeleteConversation(name)));
+            let footer = footer_at_80(&app);
+            assert_eq!(
+                footer,
+                format!("Delete conversation with {name}?  y delete  n cancel")
+            );
+            let width = width_of(&Confirm::DeleteConversation(name).question())
+                + 2
+                + hints_line(&hints(&app)).width();
+            assert!(width <= 80, "{name}: {width}");
+            assert_single_width(
+                "delete confirm",
+                &Confirm::DeleteConversation(name).question(),
+            );
+            if width > widest.0 {
+                widest = (width, footer);
+            }
+        }
+        assert_eq!(
+            widest,
+            (
+                68,
+                "Delete conversation with Tobias Ferreira-Lund?  y delete  n cancel".to_owned()
+            )
+        );
+        assert_single_width("messaging", NO_CONVERSATIONS);
+    }
+
+    #[test]
+    fn every_key_the_messaging_footer_names_does_something() {
+        type Make = Box<dyn Fn() -> App>;
+        let states: Vec<(&str, Make, &[char])> = vec![
+            ("seed", Box::new(|| quiet_messaging_after("")), &[]),
+            ("read", Box::new(|| quiet_messaging_after("jj")), &[]),
+            (
+                "ines open",
+                Box::new(|| quiet_messaging_after("jj\n\u{1b}")),
+                &[],
+            ),
+            (
+                "one",
+                Box::new(|| quiet_messaging_after("xyxyxy")),
+                &['j', 'k'],
+            ),
+            (
+                "none",
+                Box::new(|| quiet_messaging_after("xyxyxyxy")),
+                &['j', 'k', '\n', 'u', 'x', 'v'],
+            ),
+            ("confirm", Box::new(|| quiet_messaging_after("x")), &[]),
+        ];
+        for (name, make, inert) in &states {
+            let app = make();
+            let hinted: Vec<&str> = hints(&app).iter().map(|h| h.0).collect();
+            for key in &hinted {
+                assert!(
+                    hint_keys(key)
+                        .into_iter()
+                        .any(|code| acts(make.as_ref(), code)),
+                    "{name}: {key:?} is in the footer but does nothing"
+                );
+            }
+            for &ch in *inert {
+                let code = if ch == '\n' {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Char(ch)
+                };
+                let hint = match ch {
+                    'j' | 'k' => "j/k".to_owned(),
+                    '\n' => "enter".to_owned(),
+                    _ => ch.to_string(),
+                };
+                assert!(
+                    !hinted.contains(&hint.as_str()),
+                    "{name}: {hint:?} is in the footer"
+                );
+                assert!(!acts(make.as_ref(), code), "{name}: {ch:?} does something");
+            }
+        }
+    }
+
+    #[test]
+    fn u_brings_back_the_dot_and_the_badge() {
+        let read = quiet_messaging_after("jj");
+        let unread = messaging_after("jju");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let s = screen(&unread, width, height);
+            assert!(s.contains("▌● Ines Okonkwo"), "{width}:\n{s}");
+            assert!(header_row(&unread, width, height).contains("(3)"), "{s}");
+            assert!(
+                s.lines()
+                    .last()
+                    .expect("rows")
+                    .starts_with(" Marked as unread ")
+            );
+            assert!(screen(&read, width, height).contains("▌  Ines Okonkwo"));
+        }
+        // Her name is bold and white, as an unread row's is.
+        let buf = buffer(&unread, 120, 30);
+        let s = screen(&unread, 120, 30);
+        let y = s
+            .lines()
+            .position(|l| l.contains("● Ines Okonkwo"))
+            .expect("her row");
+        let x = column_of(s.lines().nth(y).expect("row"), "Ines").expect("name");
+        let cell = &buf[(u16_of(x), u16_of(y))];
+        assert!(cell.modifier.contains(Modifier::BOLD));
+        assert_eq!(cell.fg, Color::White);
+        // And `u` again takes it away.
+        let back = messaging_after("jjuu");
+        assert!(screen(&back, 120, 30).contains("▌  Ines Okonkwo"));
+        assert!(
+            screen(&back, 120, 30)
+                .lines()
+                .last()
+                .expect("rows")
+                .starts_with(" Marked as read ")
+        );
+    }
+
+    #[test]
+    fn deleting_a_conversation_shows_what_is_left() {
+        // Ines Okonkwo open, then Maren Holt deleted from above her.
+        let app = messaging_after("jj\n\u{1b}kkxy");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let s = screen(&app, width, height);
+            assert!(!s.contains("Maren Holt"), "{width}:\n{s}");
+            assert!(s.contains("▌● Ravi Tenorio"), "{width}:\n{s}");
+            assert!(s.contains("You: Thanks Ines"), "{width}:\n{s}");
+            assert!(s.contains("Felix Abernathy"), "{width}:\n{s}");
+            assert!(s.contains("╭ Ines Okonkwo "), "her thread:\n{s}");
+            assert!(header_row(&app, width, height).contains("(1)"), "{s}");
+            assert!(
+                s.lines()
+                    .last()
+                    .expect("rows")
+                    .starts_with(" Conversation deleted ")
+            );
+        }
+        // The open thread deleted: "Select a conversation" again.
+        let app = messaging_after("jj\n\u{1b}xy");
+        let s = screen(&app, 120, 30);
+        assert!(!s.contains("Ines Okonkwo"), "{s}");
+        assert!(s.contains("Select a conversation"), "{s}");
+        assert!(s.contains("▌  Felix Abernathy"), "{s}");
+    }
+
+    #[test]
+    fn no_conversations_says_so_under_the_title() {
+        let app = quiet_messaging_after("jj\n\u{1b}xyxyxyxy");
+        assert!(app.conversations.is_empty());
+        for (width, height) in [(120, 30), (80, 24)] {
+            let s = screen(&app, width, height);
+            let rows = body_rows(&app, width, height);
+            assert!(rows[0].starts_with("╭ Messaging ─"), "{width}:\n{s}");
+            assert!(rows[1].starts_with("│  No conversations"), "{width}:\n{s}");
+            assert!(!s.contains('▌'), "nothing selected at {width}:\n{s}");
+            assert!(!s.contains('●'), "{width}:\n{s}");
+            assert!(s.contains("Select a conversation"), "{width}:\n{s}");
+            assert!(!header_row(&app, width, height).contains("Messaging ("));
+            assert_eq!(footer_at_80(&app), "n new  1-5 tabs  q quit");
+        }
+        let buf = buffer(&app, 80, 24);
+        assert_eq!(text_between(&buf, 4, 3, 19), "No conversations");
+        assert!((3..19).all(|x| buf[(x, 4)].fg == DIM), "dim");
+        // A message sent from the picker fills the list again.
+        let mut app = app;
+        press(&mut app, KeyCode::Char('n'));
+        type_str(&mut app, "ravi");
+        press(&mut app, KeyCode::Enter);
+        type_str(&mut app, "Coffee?");
+        press(&mut app, KeyCode::Enter);
+        let s = screen(&app, 120, 30);
+        assert!(s.contains("▌  Ravi Tenorio"), "{s}");
+        assert!(s.contains("You: Coffee?"), "{s}");
+        assert!(!s.contains("No conversations"), "{s}");
+    }
+
+    #[test]
+    fn the_delete_confirm_and_an_empty_list_render_at_every_size() {
+        // The confirm, drawn against the list with it closed: only the
+        // footer differs.
+        let confirms: Vec<(&str, App, App)> = vec![
+            ("maren", messaging_after("x"), messaging_after("")),
+            (
+                "felix under ines's thread",
+                messaging_after("jj\n\u{1b}jx"),
+                messaging_after("jj\n\u{1b}j"),
+            ),
+            (
+                "tobias",
+                {
+                    let mut app = in_box(NEW_THREAD, "Hi", &[KeyCode::Enter, KeyCode::Esc]);
+                    press(&mut app, KeyCode::Char('x'));
+                    app
+                },
+                in_box(NEW_THREAD, "Hi", &[KeyCode::Enter, KeyCode::Esc]),
+            ),
+        ];
+        for (name, app, _) in &confirms {
+            assert!(
+                matches!(app.confirm, Some(Confirm::DeleteConversation(_))),
+                "{name}"
+            );
+        }
+        let empties = [
+            ("none", quiet_messaging_after("xyxyxyxy")),
+            ("none, toast", messaging_after("xyxyxyxy")),
+            ("one", quiet_messaging_after("xyxyxy")),
+            (
+                "none, empty thread",
+                quiet_messaging_after("xyxyxyxyntob\nHi"),
+            ),
+        ];
+        assert_eq!(empties[3].1.new_chat, Some("Tobias Ferreira-Lund"));
+        assert_eq!(empties[3].1.reply.text(), "Hi");
+        std::thread::scope(|scope| {
+            for (name, app, closed) in &confirms {
+                scope.spawn(move || {
+                    let mut open =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    let mut shut =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    let question = format!(
+                        " {}  y delete  n cancel ",
+                        app.confirm.expect("open").question()
+                    );
+                    for width in 1..=140 {
+                        for height in 1..=40 {
+                            open.backend_mut().resize(width, height);
+                            shut.backend_mut().resize(width, height);
+                            open.draw(|f| draw(f, app))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            shut.draw(|f| draw(f, closed))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            let (a, b) = (open.backend().buffer(), shut.backend().buffer());
+                            for y in 0..height.saturating_sub(1) {
+                                for x in 0..width {
+                                    assert_eq!(
+                                        a[(x, y)],
+                                        b[(x, y)],
+                                        "{name} at {width}x{height}: ({x}, {y})"
+                                    );
+                                }
+                            }
+                            let footer = text_between(a, height - 1, 0, width);
+                            assert_eq!(width_of(&footer), usize_of(width), "{name}");
+                            assert!(
+                                question.starts_with(footer.trim_end()),
+                                "{name} at {width}x{height}: {footer:?}"
+                            );
+                        }
+                    }
+                });
+            }
+            for (name, app) in &empties {
+                scope.spawn(move || {
+                    let mut terminal =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    for width in 1..=140 {
+                        for height in 1..=40 {
+                            terminal.backend_mut().resize(width, height);
+                            terminal
+                                .draw(|f| draw(f, app))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            let buf = terminal.backend().buffer();
+                            let body = screen_areas(Rect::new(0, 0, width, height))[1];
+                            let [list, thread] = messaging_areas(body);
+                            for (area, what) in [(list, "list"), (thread, "thread")] {
+                                if area.width >= 2 && area.height >= 2 {
+                                    assert_bordered(
+                                        buf,
+                                        area,
+                                        &format!("{name} {what} at {width}x{height}"),
+                                    );
+                                }
+                            }
+                            for cell in buf.content() {
                                 assert!(Span::raw(cell.symbol()).width() <= 1, "{name}");
                             }
                         }
