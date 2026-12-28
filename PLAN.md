@@ -25,7 +25,10 @@ disagree, fix whichever one is wrong. Don't let them drift apart.
   reading and replying to messages, starting a conversation with any of
   your connections (`n` on Messaging, or `m` on their profile), marking a
   conversation unread again to answer later, or read without opening it
-  (`u`), deleting a conversation (`x`, after a `y`/`n` confirm),
+  (`u`), starring conversations (`s`) and narrowing the list to unread or
+  starred ones with the same row of pills (`f`), so answering the unread
+  ones one by one empties the list, deleting a conversation (`x`, after a
+  `y`/`n` confirm),
   clearing notifications, opening what a notification is about (a
   profile, or a message to someone with the congratulations already
   written) and deleting the ones you don't want. `/` searches people, jobs, posts,
@@ -176,11 +179,12 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   (78) with someone else's comment selected, My Network
   `j/k move  a accept  x ignore  c connect  v profile  tab next  1-5 tabs  q quit`
   (80) and Messaging, on the seed's Maren Holt,
-  `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`
-  (76). `n new` goes right after `enter open`, the two ways to open a
-  thread. `n new`, `u` and `x delete` show only on the list: in the reply
-  box those keys are typed. Messaging dropped `tab next` for `u` and `x`
-  (see "The Messaging footer" below). To make room for
+  `j/k move  enter open  n new  u read  s star  x delete  f filter  q quit`
+  (73). `n new` goes right after `enter open`, the two ways to open a
+  thread. `n new`, `u`, `s`, `x delete` and `f filter` show only on the
+  list: in the reply box those keys are typed. Messaging dropped `tab next`
+  for `u` and `x`, then `1-5 tabs` and `v profile` for `s` and `f` (see
+  "The Messaging footer" below). To make room for
   `r repost`, Home dropped `tab next` and the post
   view `1-5 tabs`. To make room for `v profile` (11 columns), Home dropped
   `1-5 tabs` too (74 + 11 would be 85). Both keys still work there. My
@@ -232,29 +236,44 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     - `j/k comments` shows only when the post has two comments or more, since
       with one or none `j` and `k` don't move anything: Lucia Brandt's post
       reads `l like  L react  r repost  s send  v profile  esc back  q quit`.
-  - **The Messaging footer** follows the list and the conversation under
-    the cursor, in the order
-    `j/k move  enter open  n new  u <verb>  x delete  v profile  1-5 tabs  q quit`.
-    `u read` on an unread conversation and `u unread` on a read one: it
-    says what `u` will do, and changes as the cursor moves or `u` is
-    pressed. To make room for `u` and `x delete` (10 columns each), the
-    list dropped `tab next`, as Home and Jobs did: with it, Ines
-    Okonkwo's set would be 88. `Tab` still works and `1-5 tabs` names the
-    numbers the header shows. The alternatives were worse: `n new` and
-    `enter open` are the two ways to open a thread, dropping `v profile`
-    or `q quit` alone saves too little, and `u` and `x` have no other cue
-    on screen. `j/k move` shows only with two conversations or more, as on
+  - **The Messaging footer** follows the filtered list and the
+    conversation under the cursor, in the order
+    `j/k move  enter open  n new  u <verb>  s <verb>  x delete  f filter  q quit`.
+    `u read` on an unread conversation and `u unread` on a read one, and
+    `s star` on an unstarred one and `s unstar` on a starred one: each
+    says what the key will do, and changes as the cursor moves or the key
+    is pressed. `u`, `s` and `x`, which act on the row, follow `n new`;
+    `f filter`, which acts on the list, comes after them. To make room
+    for `u` and `x delete` (10 columns each), the list first dropped
+    `tab next`, as Home and Jobs did: with it, Ines Okonkwo's set would
+    have been 88. To make room for `s unstar` and `f filter` (10 each;
+    with them the old set would be 98), it then dropped `1-5 tabs` and
+    `v profile` (21 together), as Home dropped `1-5 tabs` for `v profile`.
+    All three keys still work: the header shows the tab numbers, and `v`
+    is the profile key everywhere, named on Home, the post view and My
+    Network. The alternatives were worse: `enter open`, `n new`, `u`,
+    `x`, `s` and `f` must stay, `q quit` is in every footer, and dropping
+    `j/k move` instead of `v profile` would leave 78 columns and hide
+    how to move in the one list that changes under you. `j/k move`
+    shows only with two shown conversations or more, as on
     Notifications. So the seed reads
-    `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`
-    (76 columns), a read row
-    `j/k move  enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`
-    (78, the longest), one conversation left
-    `enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`
-    (68, or 66 on an unread one), and with none, where `Enter`, `j`, `k`,
-    `u`, `x` and `v` do nothing, `n new  1-5 tabs  q quit` (25). (Before
-    these actions it was always
+    `j/k move  enter open  n new  u read  s star  x delete  f filter  q quit`
+    (73 columns), Maren Holt starred
+    `j/k move  enter open  n new  u read  s unstar  x delete  f filter  q quit`
+    (75), a read row
+    `j/k move  enter open  n new  u unread  s star  x delete  f filter  q quit`
+    (75), a read starred row
+    `j/k move  enter open  n new  u unread  s unstar  x delete  f filter  q quit`
+    (77, the longest), one conversation shown
+    `enter open  n new  u read  s star  x delete  f filter  q quit`
+    (63, up to 67 on a read starred one), and with none shown, under any
+    filter, where `Enter`, `j`, `k`, `u`, `s`, `x` and `v` do nothing,
+    `n new  f filter  1-5 tabs  q quit` (35), which has room for
+    `1-5 tabs` again. (Before conversation actions it was always
     `j/k move  enter open  n new  v profile  tab next  1-5 tabs  q quit`,
-    68.)
+    68, and before the filters the seed's was
+    `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`,
+    76.)
   - **The Notifications footer** follows the list and the selected
     notification, in the order
     `j/k move  enter <verb>  x delete  tab next  1-5 tabs  q quit`:
@@ -756,7 +775,7 @@ binary in a 120×30 tmux pane after `3` and `f`:
   `All  Remote  Hybrid  On-site  Saved`, starting after the selection bar's
   column like a list row. The active pill is bold, light blue and
   underlined, the others dim. The job rows start below it
-  (`jobs_list_areas`), and selection, scrolling and the `▌` bar work as
+  (`filtered_list_areas`), and selection, scrolling and the `▌` bar work as
   before in the rows left.
   - **Narrow cards:** the whole row needs 36 columns inside the card's
     padding (a 40-column card, from a 99-column terminal). On a narrower
@@ -820,10 +839,16 @@ binary in a 120×30 tmux pane after `3` and `f`:
 
 ### Messaging
 
-A conversation list (34 columns, at most half the width) and the open thread.
+A conversation list (34 columns, at most half the width), headed by a row of
+filter pills, and the open thread.
 
 - **List rows:** a blue `●` and bold name for unread, the age of the last
-  message, and a preview of it (`You: …` when it's yours).
+  message, and a preview of it (`You: …` when it's yours). A starred
+  conversation has a light blue `★` just before the age,
+  `● Maren Holt             ★ 1h`, and its name is cut with `…` two
+  columns sooner so the star always shows next to the age:
+  `Tobias Ferreira-… ★ now` in the 30-column card of a 60-column terminal,
+  where an unstarred name gets two more columns.
 - **Thread:** blank until you open one ("Select a conversation and press enter
   to open it"). Then: name and headline, a rule, the messages (`Name · age`,
   then the indented body, newest at the bottom), and a 3-row "Reply" box
@@ -838,30 +863,152 @@ A conversation list (34 columns, at most half the width) and the open thread.
 - The thread on the right is the conversation you opened with Enter, not the
   one under the cursor. Moving the cursor doesn't open, and so doesn't mark
   read, anything (only `u` marks one read without opening it, below).
+  Nor does changing the filter: the open thread stays on the right even
+  when the filter hides it.
+- **Starring (s):** as LinkedIn's conversation menu does, `s` with the list
+  focused stars the conversation under the cursor (`chat_sel`), like `u`
+  and `v`, not the open thread, and toasts `Starred`; on a starred one it
+  unstars it and toasts `Unstarred`. The row gets its `★`, or loses it.
+  Nothing else changes: not the order, the cursor, the open thread, the
+  messages, `unread` (so not the badge) or the reply draft. No seed
+  conversation is starred, a started one isn't, and stars aren't kept
+  between runs. Under `Starred` an unstarred row leaves the list (below).
+- **Filters (f):** `f` with the list focused steps through `All` (the
+  default), `Unread` and `Starred` (`ChatFilter`), wrapping back to `All`,
+  as on Jobs. The list shows the matching conversations in their usual
+  order (`App::shown_chats`): `Unread` by `unread`, `Starred` by `starred`,
+  both as they are now. The Messaging badge still counts every unread
+  conversation, whatever the filter. Captured from the real binary in an
+  80×24 tmux pane after `4`, `f` and `Enter` (the inbox-zero example
+  below, one conversation in):
+
+  ```
+  ╭──────────────────────────────────────────────────────────────────────────────╮
+  │ in     1 Home  2 My Network (3)  3 Jobs  4 Messaging (1)  5 Notifications (3)│
+  ╰──────────────────────────────────────────────────────────────────────────────╯
+  ╭ Messaging · Unread (1) ────────╮╭ Maren Holt ────────────────────────────────╮
+  │  All  Unread  Starred          ││ Maren Holt                                 │
+  │ ▌● Ravi Tenorio             5h ││ Staff Engineer at Quillfeather Systems     │
+  │ ▌  No agenda, just catching u… ││ ────────────────────────────────────────── │
+  │                                ││ Maren Holt · 3h                            │
+  │                                ││   Did you see the new CI numbers?          │
+  │                                ││                                            │
+  │                                ││ Jordan Vale · 3h                           │
+  │                                ││   Six minutes! I thought the dashboard was │
+  │                                ││   broken.                                  │
+  │                                ││                                            │
+  │                                ││ Maren Holt · 1h                            │
+  │                                ││   Ha. Want to pair on the caching write-up │
+  │                                ││   this week?                               │
+  │                                ││                                            │
+  │                                ││                                            │
+  │                                ││ ╭ Reply ─────────────────────────────────╮ │
+  │                                ││ │ ▏Write a message…                      │ │
+  │                                ││ ╰────────────────────────────────────────╯ │
+  ╰────────────────────────────────╯╰────────────────────────────────────────────╯
+   type write  backspace delete  enter send  esc back to list
+  ```
+
+  (`Unread` is bold, light blue and underlined on the real screen.)
+  - **Filter row:** the first row inside the list card,
+    `All  Unread  Starred`, drawn by the same `filter_row` as Jobs' (both
+    filters are a `ListFilter`): the active pill bold, light blue and
+    underlined, the others dim, starting after the selection bar's
+    column. The conversations start below it (`filtered_list_areas`, which
+    lays out both filtered lists, Jobs' and Messaging's). The row needs 21
+    columns inside the card's padding, so at the usual 34 columns it is
+    always whole; a narrower card (from a terminal
+    under 52 columns) follows Jobs' rules: the run of whole pills holding
+    the active one, a dim `…` where pills are left out
+    (`All  Unread …`, `… Starred`), then the active pill alone, then
+    without the bar's column, and only on a card narrower than its label
+    cut with `…`. Nothing runs past the border.
+  - **Title** (`messaging_title`, built on `filtered_title`, which
+    `jobs_title` now uses too): ` Messaging ` with `All`, otherwise also
+    the filter and how many conversations it shows,
+    ` Messaging · Unread (2) `. A card too narrow for that drops
+    `Messaging`, ` Unread (2) `, and narrower still that is cut with `…`.
+  - **Selection follows the conversation:** `f` keeps the conversation
+    under the cursor if the new filter shows it, and otherwise puts the
+    cursor on the first one it shows. `j`/`k` move through the shown
+    conversations only, stopping at both ends.
+  - **Kept, not saved:** the filter stays when you leave the tab and come
+    back (and across search, a profile and the pickers), like a
+    selection, but every run starts on `All`.
+- **Empty filtered list:** when nothing matches, the list says
+  `No unread conversations` or `No starred conversations`, dim, under the
+  pill row where a row's text starts, and nothing is selected. With no
+  conversations at all `All` still says `No conversations`, and the other
+  two their own message. `Enter`, `j`/`k`, `v`, `u`, `x` and `s` do
+  nothing there, not even a toast; `f` and `n` still work, and the footer
+  is `n new  f filter  1-5 tabs  q quit`. The right side keeps showing
+  the open thread, if any.
+- **Acting inside a filter:** under a filter the list always shows exactly
+  what matches, so a row whose conversation stops matching leaves at once,
+  and the cursor keeps its row in the shown list: the next one slides
+  under it, or it moves up when that was the last row, as an unsaved job
+  does under Jobs' `Saved` (`keeping_chat_row`).
+  - **`Enter` under `Unread`** opens the conversation (marked read, reply
+    draft cleared, reply box focused) as always. Being read now, it leaves
+    the list but stays the open thread on the right. This is the
+    inbox-zero flow. In the seed, `4` and `f` show Maren Holt and Ravi
+    Tenorio under ` Messaging · Unread (2) `, badge 2. `Enter` opens
+    Maren's thread, and the list is Ravi alone with the cursor on him,
+    `Unread (1)`, badge 1 (the capture above). `Esc` and `Enter` open
+    Ravi's thread, and the list says `No unread conversations`, badge 0.
+    `f` gives `Starred` (`No starred conversations`), and `f` again `All`,
+    all four rows, with the cursor on Maren Holt (the first, since nothing
+    was selected) and Ravi's thread still open.
+  - **`u` under `Unread`** marks the row read (`Marked as read`), so it
+    leaves the list the same way. Under `All` and `Starred`, `u` behaves
+    as before and the row stays.
+  - **`s` under `Starred`** unstars the row (`Unstarred`), so it leaves
+    the list the same way. Under `All` and `Unread` it stays.
+  - **`x` then `y`** deletes under any filter as under `All`: the cursor
+    keeps its row in the shown list, clamped, and the open thread keeps
+    naming the same conversation, or none if it was the one deleted.
+  - **Sending a reply or sharing a post** never changes the filter and
+    never moves a conversation in or out of the list: neither touches
+    `unread` or `starred`.
+- **Arriving at a conversation from elsewhere:** a search jump, picking
+  someone you already talk to in the New message picker, `m` on a
+  profile, and `Enter` on the Casey Lindqvist notification once you have
+  a conversation with him all open a conversation and put it under the
+  cursor. If the filter wouldn't show it once it is open, the filter goes
+  back to `All` first: under `Unread` always, since opening marks it read,
+  and under `Starred` when it isn't starred (a starred one keeps
+  `Starred`). An empty thread (a connection you've never messaged, or
+  Casey before you've written to him) changes neither the filter nor the
+  selection; its first message creates the conversation at the top, read
+  and unstarred, as always, and under `Unread` or `Starred` the filter
+  then goes back to `All` with the new conversation under the cursor and
+  open. `Esc` from the empty thread leaves the filter as it was.
 - **Shared posts:** a post sent from Home is a message from you like any
   reply: the list preview reads `You: Shared a post by …` with age `now`, and
   if that conversation is the open thread it shows at the bottom, wrapped in
   full. Sending doesn't mark the conversation read or unread, reorder the
-  list, move the cursor, open a thread or touch the reply draft.
+  list, move the cursor, open a thread or touch the reply draft, so it
+  never moves a conversation in or out of a filtered list.
 - **New message (n):** `n` with the list focused opens a "New message" box
   over the body, as LinkedIn's pencil button does, to write to any of your
   connections, not just the four you already talk to. Captured from the
-  real binary in a 120×30 tmux pane after `4` and `n`:
+  real binary in a 120×30 tmux pane after `4` and `n` (re-captured after
+  the filters, which only added the list's pill row under the picker):
 
   ```
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ in    ⌕ Search                                 1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
   ╭ Messaging ─────────────────────╮╭ Conversation ──────────────────────────────────────────────────────────────────────╮
-  │ ▌● Maren Holt     ╭ New message ─────────────────────────────────────────────────────────────────╮                   │
-  │ ▌  Ha. Want to pai│ To Type a name▏                                                              │                   │
-  │  ● Ravi Tenorio   │ ──────────────────────────────────────────────────────────────────────────── │                   │
-  │    No agenda, just│ ▌Maren Holt                                                                  │                   │
-  │    Ines Okonkwo   │ ▌Staff Engineer at Quillfeather Systems                                      │                   │
-  │    You: Thanks Ine│  Tobias Ferreira-Lund                                                        │                   │
-  │    Felix Abernathy│  Product Manager at Brightkettle                                             │                   │
-  │    On to the next │  Ines Okonkwo                                                                │                   │
-  │                   │  Technical Recruiter at Harborline Talent                                    │                   │
+  │  All  Unread  Star╭ New message ─────────────────────────────────────────────────────────────────╮                   │
+  │ ▌● Maren Holt     │ To Type a name▏                                                              │                   │
+  │ ▌  Ha. Want to pai│ ──────────────────────────────────────────────────────────────────────────── │                   │
+  │  ● Ravi Tenorio   │ ▌Maren Holt                                                                  │                   │
+  │    No agenda, just│ ▌Staff Engineer at Quillfeather Systems                                      │                   │
+  │    Ines Okonkwo   │  Tobias Ferreira-Lund                                                        │                   │
+  │    You: Thanks Ine│  Product Manager at Brightkettle                                             │                   │
+  │    Felix Abernathy│  Ines Okonkwo                                                                │                   │
+  │    On to the next │  Technical Recruiter at Harborline Talent                                    │                   │
   │                   │  Casey Lindqvist                                                             │                   │
   │                   │  Design Lead at Pinecrest Studio                                             │                   │
   │                   │  Ravi Tenorio                                                                │                   │
@@ -896,26 +1043,28 @@ A conversation list (34 columns, at most half the width) and the open thread.
   at 80×24 seven of the nine fit.
 - **Picking someone:** `Enter` closes the picker. Someone you already talk
   to gets their conversation opened exactly as `Enter` on its row opens it:
-  selected, marked read, reply draft cleared, reply box focused. Nothing is
-  added. Anyone else gets an **empty thread** on the right: their name and
-  headline, the rule, a dim `Start a conversation with <name>` (wrapped to
-  the thread) where the messages go, and the reply box, focused. Captured
-  after `tob` and `Enter`:
+  selected, marked read, reply draft cleared, reply box focused, with the
+  filter back to `All` if it wouldn't show it (see "Arriving at a
+  conversation from elsewhere" above). Nothing is added. Anyone else gets
+  an **empty thread** on the right: their name and headline, the rule, a
+  dim `Start a conversation with <name>` (wrapped to the thread) where the
+  messages go, and the reply box, focused. Captured after `tob` and
+  `Enter` (re-captured after the filters, which only added the pill row):
 
   ```
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ in    ⌕ Search                                 1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
   ╭ Messaging ─────────────────────╮╭ Tobias Ferreira-Lund ──────────────────────────────────────────────────────────────╮
-  │ ▌● Maren Holt               1h ││ Tobias Ferreira-Lund                                                               │
-  │ ▌  Ha. Want to pair on the ca… ││ Product Manager at Brightkettle                                                    │
-  │  ● Ravi Tenorio             5h ││ ────────────────────────────────────────────────────────────────────────────────── │
-  │    No agenda, just catching u… ││ Start a conversation with Tobias Ferreira-Lund                                     │
+  │  All  Unread  Starred          ││ Tobias Ferreira-Lund                                                               │
+  │ ▌● Maren Holt               1h ││ Product Manager at Brightkettle                                                    │
+  │ ▌  Ha. Want to pair on the ca… ││ ────────────────────────────────────────────────────────────────────────────────── │
+  │  ● Ravi Tenorio             5h ││ Start a conversation with Tobias Ferreira-Lund                                     │
+  │    No agenda, just catching u… ││                                                                                    │
   │    Ines Okonkwo             1d ││                                                                                    │
   │    You: Thanks Ines, I'll kee… ││                                                                                    │
   │    Felix Abernathy          2d ││                                                                                    │
   │    On to the next typo.        ││                                                                                    │
-  │                                ││                                                                                    │
   │                                ││                                                                                    │
   │                                ││                                                                                    │
   │                                ││                                                                                    │
@@ -935,21 +1084,24 @@ A conversation list (34 columns, at most half the width) and the open thread.
    type write  backspace delete  enter send  esc back to list
   ```
 
-  The empty thread is not a conversation yet: the list, its selection, the
-  Messaging badge, search and the Send picker's recipients are as they
-  were, and the thread it covers (the one that was open, or none) is still
-  `open_chat` underneath.
+  The empty thread is not a conversation yet: the list, its filter, its
+  selection, the Messaging badge, search and the Send picker's recipients
+  are as they were, and the thread it covers (the one that was open, or
+  none) is still `open_chat` underneath.
 - **The first message** (`Enter` with a reply that isn't blank) creates the
   conversation at the **top** of the list, holding that message from you,
   read, with their name and headline from their profile, as LinkedIn puts
   the newest conversation first. It becomes the selected and open thread,
   and the reply box clears and keeps focus. Every other conversation moves
-  down one row. From then on it is an ordinary conversation: replies
+  down one row. Under `Unread` or `Starred`, which can't show a read,
+  unstarred conversation, the filter goes back to `All`. From then on it
+  is an ordinary conversation: replies
   append, search finds its messages and jumps to it, the Send picker offers
   it (first, being first in the list), and `m` on their profile opens it.
   A blank reply does nothing, as in any thread.
 - **Leaving without sending:** `Esc` in the empty thread discards the draft
-  and the thread. Focus goes back to the list, and the right side shows
+  and the thread. Focus goes back to the list, with the filter and the
+  cursor as they were, and the right side shows
   what it showed before `n`: the thread that was open, or "Select a
   conversation". No empty conversation is ever added. Switching tabs drops
   it too, though from the reply box only `Esc` gets you out.
@@ -979,7 +1131,8 @@ A conversation list (34 columns, at most half the width) and the open thread.
   name back, the Messaging badge goes up by 1 and the toast is
   `Marked as unread`; an unread one loses them, the badge goes down by 1
   and the toast is `Marked as read`. Nothing else changes: not the order,
-  the cursor, the open thread (`open_chat`) or what the right side shows,
+  the cursor (except that under `Unread` a row marked read leaves the
+  list, above), the open thread (`open_chat`) or what the right side shows,
   the messages or the reply draft. Marking the open thread unread leaves
   it open; `Enter` on it marks it read again, as opening always does. The
   footer says which it will be: `u unread` or `u read`.
@@ -989,22 +1142,23 @@ A conversation list (34 columns, at most half the width) and the open thread.
   "Layout"), and the rest of the screen is as it was. Captured from the
   real binary in an 80×24 tmux pane after `4`, `jj`, `Enter`, `Esc`, `kk`
   and `x`, with Ines Okonkwo's thread open and Maren Holt under the cursor
-  (plain text doesn't show that the question is white on blue and bold):
+  (plain text doesn't show that the question is white on blue and bold;
+  re-captured after the filters, which only added the pill row):
 
   ```
   ╭──────────────────────────────────────────────────────────────────────────────╮
   │ in     1 Home  2 My Network (3)  3 Jobs  4 Messaging (2)  5 Notifications (3)│
   ╰──────────────────────────────────────────────────────────────────────────────╯
   ╭ Messaging ─────────────────────╮╭ Ines Okonkwo ──────────────────────────────╮
-  │ ▌● Maren Holt               1h ││ Ines Okonkwo                               │
-  │ ▌  Ha. Want to pair on the ca… ││ Technical Recruiter at Harborline Talent   │
-  │  ● Ravi Tenorio             5h ││ ────────────────────────────────────────── │
-  │    No agenda, just catching u… ││ Ines Okonkwo · 1d                          │
-  │    Ines Okonkwo             1d ││   Hi Jordan, thanks for connecting! Let me │
-  │    You: Thanks Ines, I'll kee… ││   know if you ever want to hear about      │
-  │    Felix Abernathy          2d ││   roles at Harborline.                     │
-  │    On to the next typo.        ││                                            │
-  │                                ││ Jordan Vale · 1d                           │
+  │  All  Unread  Starred          ││ Ines Okonkwo                               │
+  │ ▌● Maren Holt               1h ││ Technical Recruiter at Harborline Talent   │
+  │ ▌  Ha. Want to pair on the ca… ││ ────────────────────────────────────────── │
+  │  ● Ravi Tenorio             5h ││ Ines Okonkwo · 1d                          │
+  │    No agenda, just catching u… ││   Hi Jordan, thanks for connecting! Let me │
+  │    Ines Okonkwo             1d ││   know if you ever want to hear about      │
+  │    You: Thanks Ines, I'll kee… ││   roles at Harborline.                     │
+  │    Felix Abernathy          2d ││                                            │
+  │    On to the next typo.        ││ Jordan Vale · 1d                           │
   │                                ││   Thanks Ines, I'll keep it in mind.       │
   │                                ││                                            │
   │                                ││                                            │
@@ -1024,7 +1178,8 @@ A conversation list (34 columns, at most half the width) and the open thread.
   footer the toast `Conversation deleted`.
 
   - **`y`** removes the conversation from the list for good and toasts
-    `Conversation deleted`. The cursor keeps its row, so the next
+    `Conversation deleted`. The cursor keeps its row in the shown list,
+    whatever the filter, so the next
     conversation slides under it, or it moves up when the last row goes,
     as deleting a notification does. The open thread stays open: it is
     still the same conversation on the right, whichever rows moved. If
@@ -1042,12 +1197,14 @@ A conversation list (34 columns, at most half the width) and the open thread.
     conversation at the top, as always. Nothing else changes: not your
     connections, posts, notifications or the other conversations.
 - **No conversations:** deleting the last one leaves the list card with
-  its title and a dim `No conversations` where the first row's text would
-  start, as `No notifications` does, and the right side "Select a
-  conversation". `Enter`, `j`/`k`, `v`, `u` and `x` do nothing there, not
-  even a toast, and the footer is `n new  1-5 tabs  q quit`. `n` still
-  opens the New message picker, and the first message sent from it fills
-  the list again.
+  its title, the pill row and a dim `No conversations` where the first
+  row's text would start, as `No notifications` does, and the right side
+  "Select a conversation". `Enter`, `j`/`k`, `v`, `u`, `x` and `s` do
+  nothing there, not even a toast, and the footer is
+  `n new  f filter  1-5 tabs  q quit`. `n` still opens the New message
+  picker, and the first message sent from it fills the list again. `f`
+  still steps the filter, to `No unread conversations` and
+  `No starred conversations`.
 
 ### Notifications
 
@@ -1416,7 +1573,8 @@ struct Job          { title, company, location, workplace: Workplace,
                       days_ago: u32, applicants: u32, description,
                       saved: bool, applied: bool }
 enum   Workplace    { Remote, Hybrid, OnSite }
-struct Conversation { name, headline, messages: Vec<Message>, unread: bool }
+struct Conversation { name, headline, messages: Vec<Message>, unread: bool,
+                      starred: bool }
 struct Message      { from_me: bool, body: String, hours_ago: u32 }
 struct Notification { text, hours_ago: u32, unread: bool, is_new: bool,
                       target: Option<Target> }
@@ -1436,6 +1594,11 @@ struct Role         { title, company, years }
 - **`Notification::unread` drives the badge, and `is_new` drives the `●`.**
   `is_new` is set from `unread` when you enter the tab and cleared when you
   leave it. Both are `false` in the seed except `unread` on three items.
+- **`Conversation::starred` is yours, set and cleared by `s` on the
+  Messaging list.** Every seed conversation and every one you start has
+  it `false`. Nothing else reads or changes it but the `Starred` filter
+  and the `★` on the row, so starring never touches `unread` or the
+  badge.
 - **A notification's target is seed data.** `notification()` takes it as
   its last argument: `Profile(name)` for a profile page (a member's, or
   yours, named by the `YOU` constant that `profile()` uses too),
@@ -1485,8 +1648,9 @@ struct Role         { title, company, years }
   count the member's, and nobody both a connection and on My Network, or on
   it twice.
 - **Seed:** you are "Jordan Vale" with 312 connections. 9 posts, 5 news items,
-  3 invitations, 4 suggestions, 6 jobs (1 saved), 4 conversations (2 unread;
-  five of your nine connections have none until you write to them),
+  3 invitations, 4 suggestions, 6 jobs (1 saved), 4 conversations (2 unread,
+  none starred; five of your nine connections have none until you write to
+  them),
   5 notifications (3 unread, 4 with a target) and 16 members, each with a real city, a few
   sentences of About and two roles. Companies (Quillfeather Systems,
   Brightkettle, Pinecrest Studio, Harborline, Tinderbox Robotics, Larkspur
@@ -1501,11 +1665,12 @@ struct Role         { title, company, years }
 | `feed: Vec<Card>` | the Home feed, top to bottom. A `Card { post: PostId, repost: bool }` is a post's own card or your repost of it. Every post has exactly one own card, in the order of `posts`, and reposts go in between |
 | `tab: Tab` | `Home`, `Network`, `Jobs`, `Messaging`, `Notifications` |
 | `mode: Mode` | `Browse`, `PostDetail { comment }`, `CommentBox { comment }`, `Composer`, `Reply` |
-| `post_sel`, `network_sel`, `job_sel`, `chat_sel`, `notif_sel` | one selection per list, kept while you visit other tabs. `post_sel` indexes `feed`. `job_sel` indexes `jobs`, not the filtered list. `notif_sel` is clamped when a notification is deleted, and `chat_sel` when a conversation is; each is 0 with none left |
+| `post_sel`, `network_sel`, `job_sel`, `chat_sel`, `notif_sel` | one selection per list, kept while you visit other tabs. `post_sel` indexes `feed`. `job_sel` indexes `jobs`, and `chat_sel` `conversations`, not the filtered list. `notif_sel` is clamped when a notification is deleted; `chat_sel` keeps its row in the shown list when a conversation is deleted or leaves the filtered list; each is 0 with none left |
 | `job_filter: JobFilter` | `All`, `Remote`, `Hybrid`, `OnSite` or `Saved`: which jobs the Jobs list shows. Not persisted, but kept like a selection |
+| `chat_filter: ChatFilter` | `All`, `Unread` or `Starred`: which conversations the Messaging list shows. Not persisted, but kept like a selection. Never touches `open_chat` |
 | `job_scroll` | lines of the Jobs details card scrolled off the top, never more than `job_scroll_max`. Back to 0 when the selected job changes, kept like a selection otherwise |
 | `job_scroll_max` | how far the selected job's details can scroll on the current screen, set by `fit_job_details` |
-| `open_chat: Option<usize>` | the thread shown in Messaging. `None` until you press Enter, and again once that conversation is deleted. Kept, hidden, while an empty thread covers it. Moved with its conversation when one above it is deleted or one is started at the top |
+| `open_chat: Option<usize>` | the thread shown in Messaging. `None` until you press Enter, and again once that conversation is deleted. Kept, hidden, while an empty thread covers it. Moved with its conversation when one above it is deleted or one is started at the top. Independent of `chat_filter`: a thread the filter hides (opened under `Unread`, so read) stays open, and no filter change or row leaving the list moves it |
 | `new_chat: Option<&'static str>` | the connection whose empty thread is open (picked in the New message picker, or `m` on their profile, with no conversation yet). `Some` only in `Mode::Reply` on Messaging. The first message turns it into a conversation; `Esc` and `set_tab` drop it |
 | `draft`, `reply`, `comment_draft` | composer, reply box and comment box: each a `TextField`, the text and its cursor |
 | `search: Option<Search>` | `Some { query, selected }` while search is open. `query` is a `TextField`, `selected` indexes `App::search_hits` |
@@ -1556,6 +1721,46 @@ struct Role         { title, company, years }
   there were filters. Nothing outside the Jobs tab touches `job_filter` but
   that search jump: `set_tab`, search, the Send picker and a profile leave
   it alone.
+- **The Messaging filter selects conversations, not rows,** as the Jobs
+  filter selects jobs. `chat_sel` indexes `conversations`, so the
+  selection follows the conversation when the filter changes, and the
+  shown list (`App::shown_chats`, `ChatFilter::matches` reading `unread`
+  and `starred` as they are now) is computed when asked, never stored. The
+  conversation under the cursor is `App::selected_chat()`: `chat_sel`
+  while `chat_filter` shows it, and every key on the list (`Enter`, `v`,
+  `u`, `s`, `x`) goes through it, so none acts on a hidden row. Every
+  change to the filter or to what it shows keeps that true or empties the
+  list:
+  - `f` (`set_chat_filter`) keeps `chat_sel` when the new filter shows it
+    and otherwise moves it to the first shown conversation;
+  - `Enter`, `u` and `s` on the list, and deleting, go through
+    `keeping_chat_row`, which notes the cursor's row in the shown list,
+    makes the change, and puts `chat_sel` on the conversation now at that
+    row, clamped. A row that still matches is still at that row, so under
+    `All` (and for `Enter` under `Starred`, `u` under `Starred` and `s`
+    under `Unread`) nothing moves; a row that stopped matching (`Enter`
+    and `u` under `Unread`, `s` under `Starred`) or was deleted lets the
+    next one slide under the cursor;
+  - the routes from elsewhere that open a conversation
+    (`go_to_conversation`) set the filter back to `All` first when it
+    wouldn't show it once it is open (always under `Unread`, since opening
+    marks it read), so the opened conversation is always under the
+    cursor;
+  - `start_conversation` sets the filter back to `All` when it can't show
+    the new conversation (under `Unread` or `Starred`; a new one is read
+    and unstarred).
+
+  Sending a reply or a post touches neither `unread` nor `starred`, so it
+  changes no list. With an empty list `chat_sel` stays where it was (or
+  goes to the last row when a delete leaves it past the end) but
+  `selected_chat()` is `None`: `Enter`, `j`, `k`, `v`, `u`, `x` and `s` do
+  nothing, and the next `f` selects the first conversation of its filter.
+  `open_chat` is never touched by any of this but deleting, which keeps it
+  naming the same conversation as before. Nothing outside Messaging
+  touches `chat_filter` but `go_to_conversation` and
+  `start_conversation`: `set_tab`, search, the pickers and a profile leave
+  it alone, and `badge`, `search_hits` and `send_recipients` go by every
+  conversation, whatever it is.
 - **Derived counts:** badges (`App::badge`) and saved jobs
   (`App::saved_jobs`) are computed when asked, never stored. So is whether a
   post is reposted (`App::reposted(id)`: is there a repost card for it).
@@ -1668,10 +1873,10 @@ struct Role         { title, company, years }
   conversation, it is
   `go_to_conversation`. Without one, it switches to
   Messaging (`set_tab`, which closes a profile), clears `reply`, sets
-  `new_chat` and focuses the reply box; `chat_sel`, `open_chat` and
-  `conversations` stay as they were. Anyone else (a pending invitation, a
-  suggestion, a removed connection even with a conversation, you) gets
-  nothing. A conversation is still opened from Messaging and by a search
+  `new_chat` and focuses the reply box; `chat_sel`, `chat_filter`,
+  `open_chat` and `conversations` stay as they were. Anyone else (a
+  pending invitation, a suggestion, a removed connection even with a
+  conversation, you) gets nothing. A conversation is still opened from Messaging and by a search
   jump, which go through `open_conversation` and `go_to_conversation`, not
   `message`, so a removed connection's conversation stays reachable.
 - **The empty thread** is `new_chat` over `Mode::Reply`. `ui` draws it in
@@ -1681,8 +1886,9 @@ struct Role         { title, company, years }
   never outlives `Mode::Reply`.
 - **Starting a conversation** (`start_conversation`, the first `Enter` in
   an empty thread with a non-blank reply) inserts
-  `Conversation { name, headline, messages: [the reply], unread: false }`
-  at index 0 of `conversations`, the headline from the member, then clears
+  `Conversation { name, headline, messages: [the reply], unread: false,
+  starred: false }` at index 0 of `conversations`, the headline from the
+  member, sets `chat_filter` back to `All` if it can't show it, then clears
   `new_chat` and sets `chat_sel` and `open_chat` to 0. Inserting at the
   front shifts every other conversation's index by one, as publishing
   shifts `posts`, and deleting one (below) shifts every row under it.
@@ -1697,17 +1903,27 @@ struct Role         { title, company, years }
   no overlay open, and swallows `/`). So nothing is left pointing at the
   wrong conversation.
 - **Marking read or unread** (`toggle_unread`, `u` on the Messaging list)
-  flips `unread` on `conversations[chat_sel]` and toasts "Marked as
-  unread" or "Marked as read". The badge is computed, so it follows.
-  Nothing else is touched: not `open_chat`, `mode`, `reply`, the order or
-  the messages. With no conversations it does nothing.
+  flips `unread` on the selected conversation (`selected_chat`) and toasts
+  "Marked as unread" or "Marked as read". The badge is computed, so it
+  follows. Nothing else is touched: not `open_chat`, `mode`, `reply`, the
+  order or the messages; under `Unread` the row leaves the list and
+  `keeping_chat_row` moves `chat_sel` (above). With none shown it does
+  nothing.
+- **Starring** (`toggle_starred`, `s` on the Messaging list) flips
+  `starred` on the selected conversation and toasts "Starred" or
+  "Unstarred". Nothing else is touched: not `unread` (so not the badge),
+  `open_chat`, `mode`, `reply`, the order or the messages; under `Starred`
+  an unstarred row leaves the list and `keeping_chat_row` moves
+  `chat_sel`. With none shown it does nothing.
 - **Deleting a conversation** goes through the confirm. `x` on the
   Messaging list sets `confirm = Some(Confirm::DeleteConversation(name))` for
-  `conversations[chat_sel]` and nothing else (nothing with none). `y`
+  the selected conversation and nothing else (nothing with none shown). `y`
   closes it and calls `delete_conversation(name)`, which finds the row
   with `conversation_of`, removes it and fixes the two stored indexes:
-  `chat_sel` keeps its value clamped to the list (0 when empty), as
-  deleting a notification clamps `notif_sel`, and `open_chat` keeps naming
+  `chat_sel` keeps its row in the shown list, clamped
+  (`keeping_chat_row`; under `All` that is its value clamped to the list,
+  as before the filters), as deleting a notification clamps `notif_sel`,
+  and is 0 with none left, and `open_chat` keeps naming
   the same conversation: unchanged when it was above the deleted row, one
   less when it was below, `None` when it was the deleted one. Then it
   toasts "Conversation deleted". The badge is computed, so it drops by 1
@@ -1784,9 +2000,12 @@ struct Role         { title, company, years }
   other posts' comments don't change.
 - **Opening a conversation** (`open_conversation`) is shared by `Enter` on
   Messaging, a search jump, `m` and picking someone you talk to in the New
-  message picker: it marks `chat_sel`'s conversation read, sets
+  message picker: it marks the selected conversation read, sets
   `open_chat`, clears `new_chat` and `reply` and focuses the reply box
-  (`Mode::Reply`).
+  (`Mode::Reply`). It does nothing with none selected. Under `Unread` the
+  opened conversation then leaves the list but stays `open_chat`; `Enter`
+  wraps it in `keeping_chat_row`, and the other routes go through
+  `go_to_conversation`, which sets the filter first.
 - **A profile sits on top of `mode`,** like search. `v` (or `Enter` on My
   Network, or on a notification about a profile) sets `profile_page` and leaves `tab`, `mode` and every selection
   alone, so Esc (`profile_page = None`) puts back exactly what was there,
@@ -1841,7 +2060,8 @@ struct Role         { title, company, years }
 - **The routes out are shared too.** `go_to_post(i, mode)` (Home, on post
   `i`'s own card via `card_of`, then `mode`) is what search's post and
   comment jumps and `Enter` on Activity (`PostDetail { comment: 0 }`) use.
-  `go_to_conversation(chat)` (Messaging, `chat_sel = chat`, then
+  `go_to_conversation(chat)` (Messaging, `chat_filter` back to `All`
+  unless it shows `chat` once opened, `chat_sel = chat`, then
   `open_conversation`) is what search's conversation jump uses, and
   `message(name)` (above) what `m` and the New message picker use.
 - **Text boxes:** a key is typed when it is `KeyCode::Char` without Ctrl or
@@ -1888,10 +2108,12 @@ Per tab:
 | Jobs | `e` | Easy Apply: "Application sent", then "Already applied" with no change |
 | Jobs | `J` / `K` | scroll the details down / up one line (Shift-j / Shift-k), stopping at the top and where the description ends on the last row |
 | Jobs | `f` | next filter: All → Remote → Hybrid → On-site → Saved → All. The selected job stays if the new filter shows it, otherwise its first job is selected. Also on an empty list |
-| Messaging | `Enter` | open the selected conversation, mark it read, focus the reply box |
+| Messaging | `Enter` | open the selected conversation, mark it read, focus the reply box. Under `Unread` it then leaves the list (staying open on the right) and the next unread one is under the cursor, or the one above when it was the last |
 | Messaging | `n` | open the New message picker over the list (from the list, not the reply box) |
 | Messaging | `v` | open the profile of the selected conversation's person (the one under the cursor, not the open thread), from the list |
-| Messaging | `u` | mark the selected conversation (under the cursor, not the open thread) unread: `●`, bold, badge +1, "Marked as unread"; on an unread one, read without opening it: badge −1, "Marked as read". Nothing else changes, the open thread included |
+| Messaging | `u` | mark the selected conversation (under the cursor, not the open thread) unread: `●`, bold, badge +1, "Marked as unread"; on an unread one, read without opening it: badge −1, "Marked as read". Nothing else changes, the open thread included, except that under `Unread` a row marked read leaves the list and the next one (or the new last) is under the cursor |
+| Messaging | `s` | star the selected conversation (under the cursor, not the open thread): `★` before its age, "Starred"; on a starred one, unstar it: "Unstarred". Nothing else changes, the badge and the open thread included, except that under `Starred` an unstarred row leaves the list and the next one (or the new last) is under the cursor |
+| Messaging | `f` | next filter: All → Unread → Starred → All. The selected conversation stays if the new filter shows it, otherwise its first one is selected. The open thread and the badge don't change. Also on an empty list |
 | Messaging | `x` | ask to delete the selected conversation: the footer becomes `Delete conversation with <name>?  y delete  n cancel` and nothing changes until `y`. See "Confirms" below |
 | Notifications | `Enter` | open what the selected notification is about: a profile page over the tab (yours, or Ines Okonkwo's), which keeps the visit going, or a message to Casey Lindqvist with `Congratulations on 5 years, Casey!` in the reply box, which leaves the tab. Nothing on one about nothing |
 | Notifications | `x` | delete the selected notification: "Notification deleted", the next one (or the new last) selected, the other markers kept |
@@ -1900,13 +2122,15 @@ Per tab:
 nothing in the feed and on Jobs, not even a toast. (Before conversation
 actions it did nothing on Messaging either.) `u` does nothing on Home
 (feed and post view), My Network, Jobs, Notifications and a profile, not
-even a toast. With no conversations left, `Enter`, `j`, `k`, `v`, `u` and
-`x` do nothing on Messaging, not even a toast; `n` still works. `Enter`
+even a toast. With no conversations shown (none left, or none matching
+the filter), `Enter`, `j`, `k`, `v`, `u`, `x` and `s` do nothing on
+Messaging, not even a toast; `f` and `n` still work. `Enter`
 does nothing on Jobs, and on Notifications on "You appeared in 12
 searches this week". With no notifications left, `x`, `Enter`, `j` and `k`
 do nothing there, not even a toast. `f` does
-nothing on Home (feed and post view), My Network, Messaging, Notifications
-and a profile, not even a toast. `n` does nothing on Home (feed and post
+nothing on Home (feed and post view), My Network, Notifications and a
+profile, not even a toast. (Before the Messaging filters it did nothing on
+Messaging either.) `n` does nothing on Home (feed and post
 view), My Network, Jobs, Notifications and a profile, not even a toast.
 `L` does nothing on My Network, Jobs, Messaging, Notifications and a
 profile, not even a toast. On Jobs with an empty filtered list, `s`,
@@ -1939,7 +2163,8 @@ invitation, a suggestion (so a connection you've removed, even with a
 conversation), and you.
 
 `a`/`x` on a suggestion and `c` on an invitation do nothing, not even a
-toast. `s` does nothing on My Network, Messaging and Notifications. `r` does
+toast. `s` does nothing on My Network, Notifications and a profile, not
+even a toast. (Before starring it did nothing on Messaging either.) `r` does
 nothing on My Network, Jobs, Messaging and Notifications. On a repost card,
 `l`, `L`, `Enter`, `s` and, in its post view, `c` and `x` act on the original. `J` and
 `K` do nothing off Jobs, including in the post view. Opening Notifications by any route marks them all read.
@@ -1975,8 +2200,8 @@ when the draft is empty or only whitespace. `Esc` discards the draft. `↑`,
 **Search:** a text box like the composer. Every printable key without Ctrl
 or Alt is typed, including `q`, `j`, `k`, `J`, `K`, `l`, `L`, `p`, `a`, `x`, `c`,
 `s`, `e`, `f`, `r`, `v`, `m`, `n`, `u`, `/` and `1`-`5`, and does nothing else (`J`/`K` on Jobs don't
-scroll, `f` doesn't filter, and `n`, `u` and `x` over Messaging open no
-picker, mark nothing and delete nothing). The query edits as in "Text boxes" above; `Backspace` at the
+scroll, `f` doesn't filter, and `n`, `u`, `s`, `x` and `f` over Messaging
+open no picker and mark, star, delete and filter nothing). The query edits as in "Text boxes" above; `Backspace` at the
 start, on an empty query too, does nothing (search stays open). `↓`/`↑`
 move through the results, stopping at both ends. Any change to the query
 selects the first result again; only a real change counts, so moving the
@@ -1991,7 +2216,7 @@ the way `1`-`5` do (so leaving Notifications ends the visit):
 | job `i` | Jobs, `job_sel = i`, the details at the top. If `job_filter` hides job `i`, it goes back to `All`; if it shows it, it stays |
 | post `i` | Home feed (not the post view), `post_sel` on post `i`'s own card (`i` itself until you repost) |
 | comment `c` of post `p` | Home, `post_sel` on post `p`'s own card, the post view with `PostDetail { comment: c }`: the comment is selected and scrolled into view, and `j`/`k` carry on from it. Esc goes back to the feed on post `p` |
-| conversation `i` | Messaging, `chat_sel = i`, opened as `Enter` on it opens it: `open_chat = Some(i)`, marked read (the badge drops), reply draft cleared, reply box focused |
+| conversation `i` | Messaging, `chat_sel = i`, opened as `Enter` on it opens it: `open_chat = Some(i)`, marked read (the badge drops), reply draft cleared, reply box focused. If `chat_filter` wouldn't show it once read (always `Unread`; `Starred` when it isn't starred), it goes back to `All`; otherwise it stays |
 
 `Enter` with no results, or an empty query, toasts "No results" and keeps
 search open with the query. `Esc` closes it and discards the query. `Tab`,
@@ -2042,7 +2267,7 @@ closes it, discards the filter and changes nothing else. `Tab`, `BackTab`
 and every Ctrl- or Alt-modified key, the arrows included, do nothing
 (Ctrl-C still quits).
 
-**Reply box:** printable keys, `J`, `K`, `L`, `f`, `r`, `v`, `m`, `n`, `u`, `x` and `y` included, are typed the same way (in an empty thread's too), and the
+**Reply box:** printable keys, `J`, `K`, `L`, `s`, `f`, `r`, `v`, `m`, `n`, `u`, `x` and `y` included, are typed the same way (in an empty thread's too), and the
 reply edits as in "Text boxes" above. `Enter` appends the reply as edited
 (trimmed) to the thread as yours, clears the box and keeps focus; in an
 empty thread the first one creates the conversation at the top of the list
@@ -2149,9 +2374,9 @@ normal screen. The injected panic was then removed.
 
 ## Testing
 
-313 unit tests, run with `cargo test` (about 25 s):
+335 unit tests, run with `cargo test` (about 25 s):
 
-- **`app.rs`** (174), on the seed data:
+- **`app.rs`** (189), on the seed data:
   - Like adds 1 to reactions and a second press restores the count.
   - The post view opens on Enter, `j`/`k` walk its comments, and Esc returns
     to the same post. Switching tabs closes it.
@@ -2230,9 +2455,10 @@ normal screen. The injected panic was then removed.
     (second post selected) and from the post view (third comment selected).
     Esc puts back exactly the same snapshot, sends nothing, and reopening
     starts empty. `/` then Esc still keeps the comment. `s` on Jobs still
-    saves and unsaves, on My Network, Messaging and Notifications it changes
-    nothing, and it is typed in the composer, the comment box, the reply box
-    and search (so the picker can't open from search).
+    saves and unsaves, on My Network and Notifications it changes nothing
+    (Messaging stars with it; see "Messaging filters"), and it is typed in
+    the composer, the comment box, the reply box and search (so the picker
+    can't open from search).
   - Send picker typing: with your own comment selected in the post view,
     `q1jklcxps/` is typed, with no quit, tab switch, comment move, comment
     box, like, delete, composer or search. Shift is fine. `Tab`, `BackTab`
@@ -2485,9 +2711,10 @@ normal screen. The injected panic was then removed.
       `BackTab`, `/` then Esc, a profile closed with Esc and with `3`, `s`,
       `s`, `e`, `e`, `J`, `K` and a search jump to a post.
     - `f` changes nothing (`world`, the profile, the filter, no toast) on
-      Home, in the post view, on a profile from Home and from My Network, on
-      My Network, Messaging (list and after closing a thread) and
-      Notifications. It is typed in search on all five tabs, the composer,
+      Home, in the post view, on a profile from Home, from My Network and
+      from Messaging, on My Network and Notifications. (On the Messaging
+      list it steps the Messaging filter and leaves this one alone; see
+      "Messaging filters".) It is typed in search on all five tabs, the composer,
       the comment box, the Send picker from the feed and the post view, and
       the reply box, and never filters.
   - New message, with `world` as the "nothing else changed" check:
@@ -2747,7 +2974,74 @@ normal screen. The injected panic was then removed.
       five notifications) in the feed, the post view, on My Network, Jobs,
       Notifications and profiles from Home and Messaging, and `x` nothing
       in the feed and on Jobs.
-- **`ui.rs`** (139), rendering into a `TestBackend`:
+  - Messaging filters, with `world` as the "nothing else changed" check:
+    - `s` on Ines Okonkwo with Maren Holt's thread open: `starred` set on
+      her row only, "Starred", and `world` (order, cursor, open thread,
+      messages, `unread`, drafts), the names and the badge (1) unchanged;
+      `s` again: "Unstarred" and the seed back. `s` on unread Ravi Tenorio
+      keeps him unread, the badge 2, and opens nothing. No seed
+      conversation is starred.
+    - `f` steps All → Unread (Maren, Ravi, Maren selected) → Starred
+      (empty, nothing selected) → All (Maren selected), with no toast,
+      the badge 2 and `open_chat` untouched. The selection stays on Ravi
+      under Unread, falls to Maren from Ines, falls to Felix under Starred
+      and stays on him back under All; `j`/`k` stop at both ends of a
+      two-row Starred list.
+    - The filter survives `1` and `4`, `Tab` and `4`, `/` and Esc, and a
+      profile and Esc; a new app starts on All; the Jobs and Messaging
+      filters are separate both ways, and `f` from the reply box is typed.
+    - The seed example in "Messaging", step by step: Unread (Maren, Ravi,
+      badge 2); `Enter`: Maren open, `Reply`, Ravi alone and selected,
+      badge 1; `Esc`, `Enter`: Ravi open, empty, nothing selected, badge
+      0; `Esc`, `f`: Starred, empty; `f`: All, four rows, Maren selected,
+      Ravi still open. `Enter` on Unread's last row moves the cursor up;
+      under Starred and All the opened row stays selected.
+    - `u` under Unread drops Maren then Ravi ("Marked as read", badge 1
+      then 0), and on the last row moves the cursor up; under All and
+      Starred the row stays. `s` under Starred drops the row
+      ("Unstarred"), moving the cursor up from the last row and leaving an
+      empty list; `s` under Unread stars and keeps it.
+    - Deleting under a filter, with `open_chat` above (Maren, deleting
+      Ravi from Starred), below (Felix, deleting Ravi from Starred's last
+      row) and at the deleted one (Ravi), Ines open while Maren is deleted
+      from Unread, and the only starred one deleted: each time the
+      expected rows shown, the expected one under the cursor (none for the
+      empty list), the open thread still the same conversation or `None`,
+      `chat_sel` in bounds, the badge down by one exactly when it was
+      unread, and the filter kept.
+    - Search jumps: under Unread, `agenda` to Ravi goes to All with him
+      selected, open and read; from Home too (`next typo`, Felix). Under
+      Starred with Maren starred, the jump to her keeps Starred, and the
+      jump to Felix goes to All. With an empty Starred list search still
+      finds every conversation.
+    - The New message picker under Unread: Ravi goes to All with him
+      selected and open; Tobias Ferreira-Lund changes nothing (Unread,
+      `chat_sel` 1, `open_chat` `None`) until `Hi`, which goes to All with
+      his read, unstarred conversation first, selected and open, badge 2;
+      `Esc` instead leaves Unread with Ravi selected. Under Starred the
+      first message goes to All too.
+    - `m` on Maren Holt's profile from Home under Unread goes to All;
+      under Starred with her starred it keeps Starred; on Tobias's (no
+      conversation) it opens his empty thread and changes neither.
+      Casey Lindqvist's notification under Unread opens his empty thread
+      with the filter and cursor kept, and sending goes to All with his
+      conversation selected and open; with his conversation, marked
+      unread, under Starred and then under Unread (where he shows), it
+      goes to All, opens it read and prefills the draft.
+    - Empty lists (Starred; Unread emptied by `u` with Ines open; Unread
+      with no conversations): `Enter`, `j`, `k`, `↓`, `↑`, `v`, `u`, `x`
+      and `s` change nothing in `world` or the stars, toast nothing and
+      open no confirm or profile; `f` steps the filter and `n` opens the
+      picker. Ines stays open on the emptied Unread list.
+    - `s` and `f` are typed in the reply box, an empty thread's, the New
+      message picker and search over Messaging, starring and filtering
+      nothing; on My Network, Notifications and profiles from Messaging
+      and Home they change nothing (`world`, the profile, both filters,
+      no toast, no Send picker).
+    - A reply under Starred and a post shared to unread Ravi under Unread
+      move no row in or out; the Send picker lists all four conversations
+      over an empty Starred list.
+- **`ui.rs`** (146), rendering into a `TestBackend`:
   - The helpers `age`, `thousands`, `count`, `wrap`, `hard_wrap`,
     `truncate` and `first_visible`, plus `width_of`, `head` and `tail`
     (`around_cursor` and `wrap_with_cursor` under "Cursor rendering"). The
@@ -3150,7 +3444,8 @@ normal screen. The injected panic was then removed.
       `f filter  1-5 tabs  q quit` for none; at 80×20 the same plus
       `J/K scroll` for All (72 columns), Remote and the one saved job, and
       still nothing for none. In each, `J/K scroll` is there exactly when
-      `J` changes the screen. No other tab says `filter`.
+      `J` changes the screen. No other tab but Messaging, which has its
+      own filters, says `filter`.
     - Under every filter at 60×20, `J` fitted before each key stops where
       ` ↓ more ` goes and ` ↑ more ` shows, with the last row inside the
       card not blank, and the first `K` brings ` ↓ more ` back.
@@ -3186,8 +3481,9 @@ normal screen. The injected panic was then removed.
       box; the badge is still 2, and his profile's footer reads
       `enter open  m message  x remove  esc back  1-5 tabs  q quit`.
     - Footers at 80×24: Messaging
-      `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`
-      (76 columns; 68 before conversation actions), the picker `type filter  ↑/↓ move  enter open  esc cancel`
+      `j/k move  enter open  n new  u read  s star  x delete  f filter  q quit`
+      (73 columns; 68 before conversation actions and 76 before the
+      filters), the picker `type filter  ↑/↓ move  enter open  esc cancel`
       and the same plus `←/→ cursor` with text (also with no match), an
       empty thread's reply box exactly as any reply box, and an accepted
       invitation's profile `m message  x remove  esc back  1-5 tabs  q quit`; all
@@ -3350,11 +3646,12 @@ normal screen. The injected panic was then removed.
       list with the confirm closed, `▌● Maren Holt` included. After `n`,
       and after `Esc`, the screen equals the list's.
     - Messaging footers at 80×24, exactly: the seed (Maren unread)
-      `j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit`
-      (76), Ines (read) and Maren after `u`
-      `j/k move  enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`
-      (78), one left `enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`
-      (68) and none `n new  1-5 tabs  q quit` (25); all single width.
+      `j/k move  enter open  n new  u read  s star  x delete  f filter  q quit`
+      (73), Ines (read) and Maren after `u`
+      `j/k move  enter open  n new  u unread  s star  x delete  f filter  q quit`
+      (75), one left `enter open  n new  u unread  s star  x delete  f filter  q quit`
+      (65) and none `n new  f filter  1-5 tabs  q quit` (35); all single
+      width.
       `tab next` is gone and `Tab` still switches. No `u` hint on a reply
       box, an empty thread, the New message picker, Home, a profile or
       Notifications, and `x delete` only on Notifications besides.
@@ -3374,10 +3671,10 @@ normal screen. The injected panic was then removed.
       `▌● Ravi Tenorio`, Ines's and Felix's rows, Ines's thread titled on
       the right, `(1)` and ` Conversation deleted `. Deleting the open
       thread shows "Select a conversation" with Felix under the cursor.
-    - With none, at 120×30 and 80×24: the title kept, `No conversations`
-      on the first row inside, dim, where a row's text starts, no bar or
-      `●`, "Select a conversation" on the right, no Messaging badge, and
-      the footer `n new  1-5 tabs  q quit`. A message sent from the
+    - With none, at 120×30 and 80×24: the title kept, the pill row, then
+      `No conversations` on the next row, dim, where a row's text starts,
+      no bar or `●`, "Select a conversation" on the right, no Messaging
+      badge, and the footer `n new  f filter  1-5 tabs  q quit`. A message sent from the
       picker brings back a row, `▌  Ravi Tenorio` / `You: Coffee?`.
     - The delete confirm on Maren Holt, on Felix Abernathy under Ines's
       thread and on a started conversation with Tobias, at every size from
@@ -3388,6 +3685,49 @@ normal screen. The injected panic was then removed.
       from 1×1 to 140×40: no panic, the list card and the thread card
       have every row starting and ending with their border at exactly
       their width, and no double-width cell.
+
+  - Messaging filters:
+    - A starred row at 120×30 and 80×24 reads exactly
+      `▌● Maren Holt             ★ 1h`, the `★` light blue; every other
+      row above the footer is as without the star, and unstarring gives
+      back the same screen. Tobias Ferreira-Lund starred shows his whole
+      name and `★ now` at 120×30, and `▌  Tobias Ferreira-… ★ now` at
+      60×20. The star, the title and the empty messages are single width.
+    - The pill row at 120×30 and 80×24 reads `All  Unread  Starred` under
+      All, Unread, Starred (empty) and Starred (two), with exactly the
+      active pill's cells bold, light blue and underlined and the other
+      pills dim; the title is ` Messaging `, ` Messaging · Unread (2) `,
+      ` Messaging · Starred (0) ` and ` Messaging · Starred (2) `; the
+      first shown conversation is on the row below. `filter_row` gives the
+      same row for every `ChatFilter`.
+    - `filtered_title` for every filter at every width from 0 to 40: the
+      long form when it fits, then the short one, then cut with `…`, never
+      wider than the room between the corners. `filter_row` at every width
+      from 0 to 40: never wider, the active label whole whenever it fits;
+      at 16 `All  Unread …` and `… Starred`, and `Starred` alone at 8, without the
+      bar's column at 7 and cut at 6.
+    - Empty lists at 120×30 and 80×24 (Starred; Unread emptied with Ines
+      open; Unread with no conversations): the pill row, then
+      `No starred conversations` or `No unread conversations`, dim, where a
+      row's text starts, no bar in the card, Ines's thread still titled on
+      the right (or "Select a conversation"), and the footer
+      `n new  f filter  1-5 tabs  q quit`.
+    - The seed example at 80×24 after `f` and `Enter`:
+      ` Messaging · Unread (1) `, `▌● Ravi Tenorio             5h` alone,
+      `Maren Holt` titled on the right, `4 Messaging (1)` and the reply
+      box's footer; after `Esc` and `Enter`, ` Messaging · Unread (0) `,
+      `No unread conversations`, Ravi's thread and no Messaging badge.
+    - Footers at 80×24, exactly, with their widths: Unread on Maren (73),
+      Maren starred (75), Ines starred (77, the longest), the cursor off a
+      starred row (73), one shown (63 and 67) and none shown (35); each
+      key named changes the screen (one of `j`/`k`), and on an empty list
+      `j`, `k`, `u`, `s`, `x`, `v` and `Enter` don't, while unnamed `v` and
+      `2` still act on the full list.
+    - Unread, an empty Starred list, starred rows, Unread with the reply
+      box focused, an emptied Unread list, Tobias starred, and Unread with
+      no conversations, at every size from 1×1 to 120×30: no panic, every
+      row of the list card starts and ends with its border, and the active
+      pill shows whole whenever the card has room for it.
 
 These were checked by breaking the code on purpose and restoring it:
 case-sensitive matching fails 8 tests (including the `BRIGHT` one), taking
@@ -3925,6 +4265,50 @@ and `Enter` opened her empty thread and then put her conversation first,
 and `Esc` showed
 `enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit`.
 After `q`, `#{alternate_on}` was 0 and `#{cursor_flag}` 1.
+
+For the Messaging filters, eight existing tests had to change, each because
+the feature changed what it checked, and only there:
+`f_does_nothing_off_jobs` (its two Messaging-list routes went, since `f`
+filters there now; a profile from Messaging took their place) and
+`s_does_nothing_elsewhere_and_is_typed_in_text_boxes` (Messaging left its
+list of tabs where `s` does nothing, since `s` stars there now); the
+footer strings, and widths, in `messaging_footers_name_only_what_works`,
+`new_message_footers_fit_80_columns` and `profile_hints_and_labels`;
+`no_conversations_says_so_under_the_title` (the pill row above
+`No conversations`, one row lower, and `f filter` in its footer);
+`jobs_footers_name_only_what_works` (no longer asserts that Messaging's
+footer lacks `filter`); and `a_started_conversation_tops_the_list_and_shows_its_message`,
+through its helper `list_rows`, which now starts below the pill row
+(its other caller, `an_empty_thread_shows_a_prompt_over_a_focused_reply_box`,
+only checks what the rows contain, and is unchanged). `every_hint_set_fits_80_columns` still counts 33 sets:
+`every_state`'s Messaging state has the new seed set in place of the old
+one, and the filtered states have tests of their own. Each of these
+breaks was caught and then restored: opening under Unread without
+`keeping_chat_row` fails 4 tests (the seed example in `app.rs` and
+`ui.rs`, `enter_under_unread_on_the_last_row_moves_the_cursor_up` and the
+filter footers); a jump that keeps the filter fails 3
+(`a_search_jump_shows_the_conversation_even_when_the_filter_hides_it`,
+`the_new_message_picker_under_unread` and
+`m_on_a_profile_and_the_casey_notification_under_a_filter`); a first
+message that keeps the filter fails the last two of those; drawing no star
+fails `a_starred_row_shows_a_star_before_its_age`; letting
+`selected_chat` ignore the filter fails 7 (including the empty-list,
+delete and seed-example tests); and clamping `chat_sel` by index on delete
+fails `deleting_under_a_filter_keeps_the_row_and_the_open_thread`.
+
+After the Messaging filters, the binary was run in an 80×24 private tmux
+session (`tmux -L wfilt`): `4` and `f` showed Maren Holt and Ravi Tenorio
+under ` Messaging · Unread (2) ` with
+`j/k move  enter open  n new  u read  s star  x delete  f filter  q quit`,
+and `Enter` the capture in "Messaging". `Esc` and `Enter` left
+` Messaging · Unread (0) `, `No unread conversations`, Ravi's thread on the
+right, no Messaging badge and `n new  f filter  1-5 tabs  q quit`; `f`
+gave ` Messaging · Starred (0) ` and `No starred conversations`, and `f`
+the four rows under ` Messaging `. `jj` and `s` put `★ 1d` on Ines
+Okonkwo's row with the toast `Starred`, and the next keys the footer with
+`u unread  s unstar`. `q` quit cleanly. The New message, empty thread and
+delete confirm captures in "Messaging" were then taken again (`tmux -L
+wfilt2`) and differ from the old ones only by the pill row.
 
 ## Ideas
 

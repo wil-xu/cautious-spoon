@@ -323,15 +323,6 @@ impl JobFilter {
         }
     }
 
-    /// The filter after this one, as `f` steps.
-    fn next(self) -> JobFilter {
-        let i = JobFilter::ALL
-            .iter()
-            .position(|&f| f == self)
-            .expect("every filter is listed in JobFilter::ALL");
-        JobFilter::ALL[(i + 1) % JobFilter::ALL.len()]
-    }
-
     /// Whether the list shows `job` under this filter. `Saved` reads
     /// `job.saved` as it is now.
     pub(crate) fn matches(self, job: &Job) -> bool {
@@ -341,6 +332,85 @@ impl JobFilter {
             JobFilter::Hybrid => job.workplace == Workplace::Hybrid,
             JobFilter::OnSite => job.workplace == Workplace::OnSite,
             JobFilter::Saved => job.saved,
+        }
+    }
+}
+
+/// A list's filter pills, as Jobs and Messaging have them: one at a time,
+/// `all()[0]` being "everything", which `f` steps through in `all()`'s order,
+/// wrapping back to the first. `ui` draws any of them with the same pill row
+/// and counted title.
+pub(crate) trait ListFilter: Copy + Eq + 'static {
+    /// Every filter, in pill order. The first shows everything.
+    fn all() -> &'static [Self];
+
+    /// The pill's text, and the name the list card's title gives it.
+    fn label(self) -> &'static str;
+
+    /// This filter's place in `all()`, its pill's place in the row.
+    fn index(self) -> usize {
+        Self::all()
+            .iter()
+            .position(|&f| f == self)
+            .expect("every filter is listed in all()")
+    }
+
+    /// The filter after this one, as `f` steps.
+    fn next(self) -> Self {
+        let all = Self::all();
+        all[(self.index() + 1) % all.len()]
+    }
+
+    /// Whether this is the first filter, the one that shows everything.
+    fn is_all(self) -> bool {
+        self.index() == 0
+    }
+}
+
+impl ListFilter for JobFilter {
+    fn all() -> &'static [Self] {
+        &JobFilter::ALL
+    }
+
+    fn label(self) -> &'static str {
+        JobFilter::label(self)
+    }
+}
+
+/// The Messaging list's filter, one at a time, as LinkedIn's pills are. `f`
+/// steps through them in `ALL`'s order, wrapping from `Starred` back to `All`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChatFilter {
+    All,
+    Unread,
+    Starred,
+}
+
+impl ChatFilter {
+    pub(crate) const ALL: [ChatFilter; 3] =
+        [ChatFilter::All, ChatFilter::Unread, ChatFilter::Starred];
+
+    /// Whether the list shows `chat` under this filter, reading `unread` and
+    /// `starred` as they are now.
+    pub(crate) fn matches(self, chat: &Conversation) -> bool {
+        match self {
+            ChatFilter::All => true,
+            ChatFilter::Unread => chat.unread,
+            ChatFilter::Starred => chat.starred,
+        }
+    }
+}
+
+impl ListFilter for ChatFilter {
+    fn all() -> &'static [Self] {
+        &ChatFilter::ALL
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            ChatFilter::All => "All",
+            ChatFilter::Unread => "Unread",
+            ChatFilter::Starred => "Starred",
         }
     }
 }
@@ -464,11 +534,19 @@ pub(crate) struct App {
     pub job_scroll: usize,
     /// How far the details card can scroll, set by `fit_job_details`.
     pub job_scroll_max: usize,
+    /// Index into `conversations`, not into the filtered list, as `job_sel`
+    /// is into `jobs`. It is the conversation under the cursor only while
+    /// `chat_filter` shows it (`selected_chat`); every key that changes the
+    /// filter or what it shows moves it onto a shown conversation, or leaves
+    /// it when the list is empty.
     pub chat_sel: usize,
+    /// Which conversations the Messaging list shows. Kept like a selection.
+    pub chat_filter: ChatFilter,
     pub notif_sel: usize,
     /// The conversation shown on the right of Messaging, opened with Enter.
     /// Kept while an empty thread (`new_chat`) covers it, so Esc there shows
-    /// it again.
+    /// it again. Independent of `chat_filter`: a conversation the filter
+    /// hides (one just opened under `Unread`) stays open.
     pub open_chat: Option<usize>,
     /// The connection whose empty thread is open on Messaging: picked in the
     /// New message picker, or `m` on their profile, with no conversation yet.
@@ -531,6 +609,7 @@ impl App {
             job_scroll: 0,
             job_scroll_max: 0,
             chat_sel: 0,
+            chat_filter: ChatFilter::All,
             notif_sel: 0,
             open_chat: None,
             new_chat: None,
@@ -608,6 +687,57 @@ impl App {
     fn reset_job_scroll_if_moved(&mut self, before: Option<usize>) {
         if self.selected_job() != before {
             self.job_scroll = 0;
+        }
+    }
+
+    /// The conversations the Messaging list shows under `chat_filter`, as
+    /// indexes into `conversations`, in list order.
+    pub(crate) fn shown_chats(&self) -> Vec<usize> {
+        (0..self.conversations.len())
+            .filter(|&i| self.chat_filter.matches(&self.conversations[i]))
+            .collect()
+    }
+
+    /// The conversation under the cursor, as an index into `conversations`:
+    /// `chat_sel` while the list shows it. `None` only when the list is
+    /// empty, where `Enter`, `j`, `k`, `v`, `u`, `x` and `s` do nothing.
+    pub(crate) fn selected_chat(&self) -> Option<usize> {
+        self.conversations
+            .get(self.chat_sel)
+            .is_some_and(|chat| self.chat_filter.matches(chat))
+            .then_some(self.chat_sel)
+    }
+
+    /// Switches the Messaging list to `filter`. The conversation under the
+    /// cursor stays there if `filter` shows it, otherwise the first one it
+    /// shows goes under the cursor. `open_chat` is left alone.
+    fn set_chat_filter(&mut self, filter: ChatFilter) {
+        let before = self.selected_chat();
+        self.chat_filter = filter;
+        let shown = self.shown_chats();
+        match before {
+            Some(i) if shown.contains(&i) => {}
+            _ => self.chat_sel = shown.first().copied().unwrap_or(self.chat_sel),
+        }
+    }
+
+    /// Does `change` to the conversations, then puts the cursor back on the
+    /// row of the shown list it was on, clamped: when the conversation under
+    /// it left the list (read under `Unread`, unstarred under `Starred`,
+    /// deleted), the next one slides under the cursor, or it moves up when
+    /// that was the last row, as removing an invitation does on My Network.
+    /// When it stayed, the cursor stays on it. An empty list leaves
+    /// `chat_sel` where it was, with nothing selected.
+    fn keeping_chat_row(&mut self, change: impl FnOnce(&mut Self)) {
+        let row = self
+            .shown_chats()
+            .iter()
+            .position(|&i| Some(i) == self.selected_chat())
+            .unwrap_or(0);
+        change(self);
+        let shown = self.shown_chats();
+        if let Some(&chat) = shown.get(row.min(shown.len().saturating_sub(1))) {
+            self.chat_sel = chat;
         }
     }
 
@@ -873,7 +1003,17 @@ impl App {
                 self.job_sel = shown[row];
                 self.reset_job_scroll_if_moved(before);
             }
-            (Tab::Messaging, _) => step(&mut self.chat_sel, self.conversations.len(), delta),
+            (Tab::Messaging, _) => {
+                // Through the shown conversations only. With none, nothing
+                // moves.
+                let shown = self.shown_chats();
+                let Some(mut row) = shown.iter().position(|&i| Some(i) == self.selected_chat())
+                else {
+                    return;
+                };
+                step(&mut row, shown.len(), delta);
+                self.chat_sel = shown[row];
+            }
             (Tab::Notifications, _) => step(&mut self.notif_sel, self.notifications.len(), delta),
         }
     }
@@ -993,9 +1133,20 @@ impl App {
         self.mode = mode;
     }
 
-    /// Messaging, with conversation `chat` opened as Enter on it opens it.
+    /// Messaging, with conversation `chat` opened as Enter on it opens it
+    /// and under the cursor. If the list's filter wouldn't show it once it
+    /// is open, the filter goes back to `All` first: under `Unread` always,
+    /// since opening marks it read, and under `Starred` when it isn't
+    /// starred.
     fn go_to_conversation(&mut self, chat: usize) {
         self.set_tab(Tab::Messaging);
+        let shown_once_open = self
+            .conversations
+            .get(chat)
+            .is_some_and(|c| self.chat_filter != ChatFilter::Unread && self.chat_filter.matches(c));
+        if !shown_once_open {
+            self.chat_filter = ChatFilter::All;
+        }
         self.chat_sel = chat;
         self.open_conversation();
     }
@@ -1507,35 +1658,46 @@ impl App {
         }
     }
 
-    /// Keys on the Messaging list. `Enter`, `v`, `u` and `x` act on the
-    /// conversation under the cursor (`chat_sel`), not the open thread, and
-    /// do nothing with no conversations; `n` always opens the picker.
+    /// Keys on the Messaging list. `Enter`, `v`, `u`, `x` and `s` act on the
+    /// conversation under the cursor (`selected_chat`), not the open thread,
+    /// and do nothing when the list shows none; `n` always opens the picker
+    /// and `f` always steps the filter. A conversation that `Enter`, `u` or
+    /// `s` takes out of the filtered list leaves it at once, and the next
+    /// one slides under the cursor (`keeping_chat_row`).
     fn on_messaging_key(&mut self, code: KeyCode) {
-        let selected = self.conversations.get(self.chat_sel).map(|c| c.name);
         match code {
-            KeyCode::Enter => self.open_conversation(),
-            KeyCode::Char('n') => self.new_message = Some(NewMessagePicker::default()),
-            KeyCode::Char('v') => {
-                if let Some(name) = selected {
-                    self.open_profile(name);
-                }
+            KeyCode::Char('n') => {
+                self.new_message = Some(NewMessagePicker::default());
+                return;
             }
-            KeyCode::Char('u') => self.toggle_unread(),
-            KeyCode::Char('x') => {
-                if let Some(name) = selected {
-                    self.confirm = Some(Confirm::DeleteConversation(name));
-                }
+            KeyCode::Char('f') => {
+                self.set_chat_filter(self.chat_filter.next());
+                return;
             }
+            _ => {}
+        }
+        let Some(chat) = self.selected_chat() else {
+            return;
+        };
+        let name = self.conversations[chat].name;
+        match code {
+            KeyCode::Enter => self.keeping_chat_row(Self::open_conversation),
+            KeyCode::Char('v') => self.open_profile(name),
+            KeyCode::Char('u') => self.keeping_chat_row(Self::toggle_unread),
+            KeyCode::Char('s') => self.keeping_chat_row(Self::toggle_starred),
+            KeyCode::Char('x') => self.confirm = Some(Confirm::DeleteConversation(name)),
             _ => {}
         }
     }
 
     /// Marks the conversation under the cursor unread, or read, as
     /// LinkedIn's "Mark as unread" does. Only its `unread` changes, so the
-    /// badge follows: not the order, `chat_sel`, `open_chat`, its messages
-    /// or the reply draft. Marking the open thread unread leaves it open.
+    /// badge follows: not the order, `open_chat`, its messages or the reply
+    /// draft. Marking the open thread unread leaves it open. (Under `Unread`
+    /// the row then leaves the list; `on_messaging_key` moves the cursor.)
     fn toggle_unread(&mut self) {
-        if let Some(chat) = self.conversations.get_mut(self.chat_sel) {
+        if let Some(chat) = self.selected_chat() {
+            let chat = &mut self.conversations[chat];
             chat.unread = !chat.unread;
             self.status = Some(if chat.unread {
                 "Marked as unread"
@@ -1545,13 +1707,26 @@ impl App {
         }
     }
 
+    /// Stars the conversation under the cursor, or unstars it, as LinkedIn's
+    /// "Star" does. Only its `starred` changes: not the order, `unread` (so
+    /// not the badge), `open_chat`, its messages or the reply draft. (Under
+    /// `Starred` an unstarred row then leaves the list; `on_messaging_key`
+    /// moves the cursor.)
+    fn toggle_starred(&mut self) {
+        if let Some(chat) = self.selected_chat() {
+            let chat = &mut self.conversations[chat];
+            chat.starred = !chat.starred;
+            self.status = Some(if chat.starred { "Starred" } else { "Unstarred" });
+        }
+    }
+
     /// Deletes your conversation with `name`, after the confirm. Every row
     /// below it moves up one, so the two stored indexes into
-    /// `conversations` are fixed up: `chat_sel` keeps its index, clamped to
-    /// the list (the next row slides under the cursor, or the cursor moves
-    /// up when the last row goes, as deleting a notification does), and
-    /// `open_chat` keeps naming the same conversation, one less when it was
-    /// below the deleted row, or `None` when it was the deleted one.
+    /// `conversations` are fixed up: the cursor keeps its row in the shown
+    /// list, clamped (the next row slides under it, or it moves up when the
+    /// last row goes, as deleting a notification does), and `open_chat`
+    /// keeps naming the same conversation, one less when it was below the
+    /// deleted row, or `None` when it was the deleted one.
     /// Everything else that names a conversation by index is computed when
     /// asked. `new_chat` is `None` here (the list has focus), and the
     /// person stays a connection, so `message` gives them an empty thread.
@@ -1559,10 +1734,17 @@ impl App {
         let Some(chat) = self.conversation_of(name) else {
             return;
         };
-        self.conversations.remove(chat);
-        self.chat_sel = self
-            .chat_sel
-            .min(self.conversations.len().saturating_sub(1));
+        self.keeping_chat_row(|app| {
+            app.conversations.remove(chat);
+        });
+        // With none left, 0, as before filters.
+        if self.conversations.is_empty() {
+            self.chat_sel = 0;
+        } else if self.chat_sel >= self.conversations.len() {
+            // An emptied filtered list leaves `chat_sel` where it was, which
+            // may now be past the end.
+            self.chat_sel = self.conversations.len() - 1;
+        }
         self.open_chat = match self.open_chat {
             Some(open) if open == chat => None,
             Some(open) if open > chat => Some(open - 1),
@@ -1595,11 +1777,13 @@ impl App {
     }
 
     /// Opens the selected conversation on the right of Messaging: marks it
-    /// read, clears the reply draft and focuses the reply box.
+    /// read, clears the reply draft and focuses the reply box. Under
+    /// `Unread` it then leaves the list but stays open; `on_messaging_key`
+    /// moves the cursor, and the other routes set the filter first.
     fn open_conversation(&mut self) {
-        if let Some(chat) = self.conversations.get_mut(self.chat_sel) {
-            chat.unread = false;
-            self.open_chat = Some(self.chat_sel);
+        if let Some(i) = self.selected_chat() {
+            self.conversations[i].unread = false;
+            self.open_chat = Some(i);
             self.new_chat = None;
             self.reply.clear();
             self.mode = Mode::Reply;
@@ -1641,8 +1825,10 @@ impl App {
     }
 
     /// Turns the empty thread for `name` into a conversation holding
-    /// `message`, read, at the top of the list, and makes it the selected
-    /// and open one. Every other conversation moves down a row. `chat_sel`
+    /// `message`, read and unstarred, at the top of the list, and makes it
+    /// the selected and open one. Under `Unread` or `Starred`, which can't
+    /// show it, the filter goes back to `All` so that it is under the
+    /// cursor. Every other conversation moves down a row. `chat_sel`
     /// and `open_chat` are the only stored indexes into `conversations` (the
     /// Send picker and search, whose selections index lists built from it,
     /// can't be open while the reply box has focus, and the delete confirm
@@ -1656,8 +1842,12 @@ impl App {
                 headline,
                 messages: vec![message],
                 unread: false,
+                starred: false,
             },
         );
+        if !self.chat_filter.matches(&self.conversations[0]) {
+            self.chat_filter = ChatFilter::All;
+        }
         self.new_chat = None;
         self.chat_sel = 0;
         self.open_chat = Some(0);
@@ -2928,8 +3118,9 @@ mod tests {
         assert_eq!(app.jobs[0].saved, saved);
         assert!(app.send.is_none());
 
-        // My Network, Messaging and Notifications: nothing at all.
-        for tab in ['2', '4', '5'] {
+        // My Network and Notifications: nothing at all. (Messaging stars
+        // with `s` now; see `s_stars_and_unstars_the_row_under_the_cursor`.)
+        for tab in ['2', '5'] {
             let mut app = App::new();
             press(&mut app, KeyCode::Char(tab));
             let before = snapshot(&app);
@@ -6032,14 +6223,16 @@ mod tests {
 
     #[test]
     fn f_does_nothing_off_jobs() {
-        let routes: [&[KeyCode]; 8] = [
+        // Messaging's list has its own filters now (see
+        // `f_on_messaging_steps_its_own_filter_not_the_jobs_one`); a profile
+        // opened from it is still checked here.
+        let routes: [&[KeyCode]; 7] = [
             &[KeyCode::Char('1')],
             &[KeyCode::Char('1'), KeyCode::Enter],
             &[KeyCode::Char('1'), KeyCode::Char('v')],
             &[KeyCode::Char('2')],
             &[KeyCode::Char('2'), KeyCode::Char('v')],
-            &[KeyCode::Char('4')],
-            &[KeyCode::Char('4'), KeyCode::Enter, KeyCode::Esc],
+            &[KeyCode::Char('4'), KeyCode::Char('v')],
             &[KeyCode::Char('5')],
         ];
         for route in routes {
@@ -8737,5 +8930,718 @@ mod tests {
                 assert_eq!(app.notifications.len(), 5, "{what} {ch}");
             }
         }
+    }
+
+    // -------------------------------------------------- Messaging filters
+
+    /// Messaging, with the list focused, after `keys`: `\n` is Enter and
+    /// `\u{1b}` Esc. The toast is cleared.
+    fn messaging(keys: &str) -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('4'));
+        for ch in keys.chars() {
+            press(
+                &mut app,
+                match ch {
+                    '\n' => KeyCode::Enter,
+                    '\u{1b}' => KeyCode::Esc,
+                    ch => KeyCode::Char(ch),
+                },
+            );
+        }
+        app.status = None;
+        app
+    }
+
+    /// The names the Messaging list shows, top to bottom.
+    fn shown_names(app: &App) -> Vec<&'static str> {
+        app.shown_chats()
+            .into_iter()
+            .map(|i| app.conversations[i].name)
+            .collect()
+    }
+
+    /// Whose conversation is under the cursor, if any.
+    fn under_cursor(app: &App) -> Option<&'static str> {
+        app.selected_chat().map(|i| app.conversations[i].name)
+    }
+
+    /// Whose conversation is the open thread, if any.
+    fn open_name(app: &App) -> Option<&'static str> {
+        app.open_chat.map(|i| app.conversations[i].name)
+    }
+
+    fn starred_flags(app: &App) -> Vec<bool> {
+        app.conversations.iter().map(|c| c.starred).collect()
+    }
+
+    const RAVI: &str = "Ravi Tenorio";
+    const INES: &str = "Ines Okonkwo";
+    const FELIX: &str = "Felix Abernathy";
+
+    #[test]
+    fn s_stars_and_unstars_the_row_under_the_cursor() {
+        assert_eq!(starred_flags(&App::new()), [false; 4], "no seed star");
+        // Maren Holt's thread open, the cursor on Ines Okonkwo.
+        let mut app = messaging("\n\u{1b}jj");
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(INES), Some(MAREN))
+        );
+        let before = world(&app);
+        let names = chat_names(&app);
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.status, Some("Starred"));
+        assert_eq!(starred_flags(&app), [false, false, true, false]);
+        // Nothing else: not the order, the cursor, the open thread, the
+        // messages, `unread`, the reply draft or the badge.
+        assert_eq!(world(&app), before);
+        assert_eq!(chat_names(&app), names);
+        assert_eq!(app.badge(Tab::Messaging), 1);
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.status, Some("Unstarred"));
+        assert_eq!(starred_flags(&app), [false; 4]);
+        assert_eq!(world(&app), before);
+
+        // An unread row keeps `unread`, and the badge with it.
+        let mut app = messaging("j");
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(starred_flags(&app), [false, true, false, false]);
+        assert!(app.conversations[1].unread);
+        assert_eq!(app.badge(Tab::Messaging), 2);
+        assert_eq!(app.open_chat, None, "starring opens nothing");
+        assert_eq!(app.mode, Mode::Browse);
+    }
+
+    #[test]
+    fn f_cycles_all_unread_and_starred_and_wraps() {
+        let mut app = messaging("");
+        assert_eq!(app.chat_filter, ChatFilter::All, "the default");
+        assert_eq!(shown_names(&app), [MAREN, RAVI, INES, FELIX]);
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Char('f'));
+            assert_eq!(app.status, None, "no toast");
+            seen.push((app.chat_filter, shown_names(&app), under_cursor(&app)));
+        }
+        assert_eq!(
+            seen,
+            [
+                (ChatFilter::Unread, vec![MAREN, RAVI], Some(MAREN)),
+                (ChatFilter::Starred, vec![], None),
+                (ChatFilter::All, vec![MAREN, RAVI, INES, FELIX], Some(MAREN)),
+            ]
+        );
+        assert_eq!(app.badge(Tab::Messaging), 2, "the badge ignores the filter");
+        assert_eq!(app.open_chat, None);
+    }
+
+    #[test]
+    fn f_keeps_the_selected_conversation_or_falls_to_the_first_shown() {
+        // Ravi Tenorio is unread: `Unread` keeps him.
+        let mut app = messaging("j");
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(under_cursor(&app), Some(RAVI));
+        // Ines Okonkwo is read: `Unread` falls to Maren Holt.
+        let mut app = messaging("jj");
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(under_cursor(&app), Some(MAREN));
+        // Felix Abernathy starred, the cursor back on Ravi Tenorio: `Unread`
+        // keeps Ravi, `Starred` falls to Felix, and `All` keeps Felix.
+        let mut app = messaging("jjjskk");
+        assert_eq!(under_cursor(&app), Some(RAVI));
+        let open = app.open_chat;
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(under_cursor(&app), Some(RAVI));
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![FELIX], Some(FELIX))
+        );
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(
+            (app.chat_filter, under_cursor(&app)),
+            (ChatFilter::All, Some(FELIX))
+        );
+        assert_eq!(app.chat_sel, 3);
+        assert_eq!(app.open_chat, open, "no filter change opens anything");
+
+        // `j` and `k` move through the shown rows only, stopping at both
+        // ends.
+        let mut app = messaging("sjjjsf");
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(shown_names(&app), [MAREN, FELIX]);
+        assert_eq!(under_cursor(&app), Some(MAREN));
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(under_cursor(&app), Some(FELIX));
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(under_cursor(&app), Some(FELIX));
+        press(&mut app, KeyCode::Char('k'));
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(under_cursor(&app), Some(MAREN));
+    }
+
+    #[test]
+    fn the_messaging_filter_is_kept_like_a_selection() {
+        let mut app = messaging("jf");
+        for keys in ["1", "4", "\t", "4", "/", "\u{1b}", "v", "\u{1b}"] {
+            for ch in keys.chars() {
+                press(
+                    &mut app,
+                    match ch {
+                        '\t' => KeyCode::Tab,
+                        '\u{1b}' => KeyCode::Esc,
+                        ch => KeyCode::Char(ch),
+                    },
+                );
+            }
+            assert_eq!(app.chat_filter, ChatFilter::Unread, "after {keys:?}");
+            assert_eq!(under_cursor(&app), Some(RAVI), "after {keys:?}");
+        }
+        assert_eq!(app.tab, Tab::Messaging);
+        // Not persisted: a new run starts on `All`.
+        assert_eq!(App::new().chat_filter, ChatFilter::All);
+        // The Jobs filter and the Messaging one are separate.
+        assert_eq!(app.job_filter, JobFilter::All);
+        let mut jobs = jobs_tab();
+        press(&mut jobs, KeyCode::Char('f'));
+        assert_eq!(jobs.chat_filter, ChatFilter::All);
+    }
+
+    #[test]
+    fn the_seed_example_reads_its_way_to_inbox_zero() {
+        let mut app = messaging("f");
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+        assert_eq!(shown_names(&app), [MAREN, RAVI]);
+        assert_eq!(app.badge(Tab::Messaging), 2);
+
+        // Enter: Maren Holt's thread opens, and she leaves the list.
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.mode, Mode::Reply, "the reply box is focused");
+        assert_eq!(open_name(&app), Some(MAREN));
+        assert!(!app.conversations[0].unread);
+        assert_eq!(shown_names(&app), [RAVI]);
+        assert_eq!(under_cursor(&app), Some(RAVI));
+        assert_eq!(app.badge(Tab::Messaging), 1);
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+
+        // Esc, Enter: Ravi Tenorio's, and the list is empty.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(open_name(&app), Some(MAREN), "still open after Esc");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(open_name(&app), Some(RAVI));
+        assert_eq!(app.mode, Mode::Reply);
+        assert!(shown_names(&app).is_empty());
+        assert_eq!(under_cursor(&app), None);
+        assert_eq!(app.badge(Tab::Messaging), 0);
+
+        // Esc, f: Starred, empty too. f: All, the cursor on the first.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(app.chat_filter, ChatFilter::Starred);
+        assert!(shown_names(&app).is_empty());
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        assert_eq!(shown_names(&app), [MAREN, RAVI, INES, FELIX]);
+        assert_eq!(under_cursor(&app), Some(MAREN));
+        assert_eq!(open_name(&app), Some(RAVI), "the open thread never moved");
+        assert_eq!(app.status, None);
+    }
+
+    #[test]
+    fn enter_under_unread_on_the_last_row_moves_the_cursor_up() {
+        let mut app = messaging("fj");
+        assert_eq!(under_cursor(&app), Some(RAVI));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(open_name(&app), Some(RAVI));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![MAREN], Some(MAREN))
+        );
+        // Under `Starred` and `All` the opened row stays under the cursor.
+        let app = messaging("jsff\n");
+        assert_eq!(open_name(&app), Some(RAVI));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![RAVI], Some(RAVI))
+        );
+        let app = messaging("j\n");
+        assert_eq!((app.chat_sel, app.open_chat), (1, Some(1)));
+    }
+
+    #[test]
+    fn u_under_unread_and_s_under_starred_drop_the_row() {
+        // `u` under Unread: marked read, it leaves, the next slides up.
+        let mut app = messaging("f");
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.status, Some("Marked as read"));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![RAVI], Some(RAVI))
+        );
+        assert_eq!(app.badge(Tab::Messaging), 1);
+        press(&mut app, KeyCode::Char('u'));
+        assert!(shown_names(&app).is_empty());
+        assert_eq!(under_cursor(&app), None);
+        assert_eq!(app.open_chat, None, "u opens nothing");
+        // On the last row the cursor moves up.
+        let mut app = messaging("fj");
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![MAREN], Some(MAREN))
+        );
+
+        // `u` under All and Starred: the row stays.
+        let app = messaging("u");
+        assert_eq!(
+            (shown_names(&app).len(), under_cursor(&app)),
+            (4, Some(MAREN))
+        );
+        let mut app = messaging("sjjsff");
+        assert_eq!(
+            (app.chat_filter, under_cursor(&app)),
+            (ChatFilter::Starred, Some(MAREN))
+        );
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.status, Some("Marked as read"));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![MAREN, INES], Some(MAREN))
+        );
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.status, Some("Marked as unread"));
+        assert_eq!(shown_names(&app), [MAREN, INES]);
+
+        // `s` under Starred: unstarred, it leaves, the next slides up.
+        let mut app = messaging("sjjsff");
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.status, Some("Unstarred"));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![INES], Some(INES))
+        );
+        // On the last row the cursor moves up.
+        let mut app = messaging("sjjsffj");
+        assert_eq!(under_cursor(&app), Some(INES));
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![MAREN], Some(MAREN))
+        );
+        press(&mut app, KeyCode::Char('s'));
+        assert!(shown_names(&app).is_empty());
+
+        // `s` under Unread stars and the row stays.
+        let mut app = messaging("fj");
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.status, Some("Starred"));
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![MAREN, RAVI], Some(RAVI))
+        );
+    }
+
+    #[test]
+    fn deleting_under_a_filter_keeps_the_row_and_the_open_thread() {
+        // (setup, starred rows, filter presses, cursor moves, open after,
+        // shown after, under the cursor after)
+        type Case = (
+            &'static str,
+            &'static [usize],
+            &'static str,
+            Option<&'static str>,
+            &'static [&'static str],
+            Option<&'static str>,
+        );
+        let cases: [Case; 5] = [
+            // Maren open, above Ravi, who is deleted from Starred.
+            (
+                "\n\u{1b}",
+                &[1, 3],
+                "ff",
+                Some(MAREN),
+                &[FELIX],
+                Some(FELIX),
+            ),
+            // Felix open, below Ravi, deleted from Starred's last row.
+            (
+                "jjj\n\u{1b}",
+                &[0, 1],
+                "ffj",
+                Some(FELIX),
+                &[MAREN],
+                Some(MAREN),
+            ),
+            // Ravi open and deleted.
+            ("j\n\u{1b}", &[1, 2], "ff", None, &[INES], Some(INES)),
+            // Ines open, below Maren, who is deleted from Unread.
+            ("jj\n\u{1b}", &[], "f", Some(INES), &[RAVI], Some(RAVI)),
+            // The only starred one deleted: an empty list.
+            ("", &[3], "ff", None, &[], None),
+        ];
+        for (open, stars, filter, open_after, shown_after, cursor_after) in cases {
+            let mut app = messaging(open);
+            for &i in stars {
+                app.conversations[i].starred = true;
+            }
+            for ch in filter.chars() {
+                press(&mut app, KeyCode::Char(ch));
+            }
+            let name = under_cursor(&app).expect("a row to delete");
+            let unread = app.badge(Tab::Messaging);
+            let was_unread = app.conversations[app.chat_sel].unread;
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(app.confirm, Some(Confirm::DeleteConversation(name)));
+            press(&mut app, KeyCode::Char('y'));
+            let what = format!("{open:?} {filter:?} deleting {name}");
+            assert_eq!(app.status, Some("Conversation deleted"), "{what}");
+            assert!(!chat_names(&app).contains(&name), "{what}");
+            assert_eq!(chat_names(&app).len(), 3, "{what}");
+            assert_eq!(open_name(&app), open_after, "{what}");
+            assert_eq!(shown_names(&app), shown_after, "{what}");
+            assert_eq!(under_cursor(&app), cursor_after, "{what}");
+            assert!(app.chat_sel < app.conversations.len(), "{what}");
+            assert_eq!(
+                app.badge(Tab::Messaging),
+                unread - usize::from(was_unread),
+                "{what}"
+            );
+            assert_ne!(app.chat_filter, ChatFilter::All, "{what}: the filter stays");
+        }
+    }
+
+    /// Searches `query` and jumps to `name`'s conversation in the results.
+    fn jump_to_chat(app: &mut App, query: &str, name: &str) {
+        let down = app
+            .search_hits(query)
+            .iter()
+            .position(|hit| {
+                matches!(hit, SearchHit::Conversation { chat, .. }
+                    if app.conversations[*chat].name == name)
+            })
+            .unwrap_or_else(|| panic!("{query} finds {name}"));
+        jump(app, query, down);
+    }
+
+    #[test]
+    fn a_search_jump_shows_the_conversation_even_when_the_filter_hides_it() {
+        // Under Unread, opening marks it read, so the filter goes to All.
+        let mut app = messaging("f");
+        jump_to_chat(&mut app, "agenda", RAVI);
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(RAVI), Some(RAVI))
+        );
+        assert_eq!(app.mode, Mode::Reply);
+        assert_eq!(app.badge(Tab::Messaging), 1);
+        // From another tab too.
+        let mut app = messaging("f1");
+        jump_to_chat(&mut app, "next typo", FELIX);
+        assert_eq!(
+            (app.tab, app.chat_filter),
+            (Tab::Messaging, ChatFilter::All)
+        );
+        assert_eq!(under_cursor(&app), Some(FELIX));
+
+        // Under Starred, a starred one keeps the filter; another doesn't.
+        let mut app = messaging("sff");
+        assert_eq!(shown_names(&app), [MAREN]);
+        jump_to_chat(&mut app, "caching", MAREN);
+        assert_eq!(app.chat_filter, ChatFilter::Starred, "it shows her");
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(MAREN), Some(MAREN))
+        );
+        press(&mut app, KeyCode::Esc);
+        jump_to_chat(&mut app, "next typo", FELIX);
+        assert_eq!(app.chat_filter, ChatFilter::All, "it would hide him");
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(FELIX), Some(FELIX))
+        );
+
+        // Search finds every conversation, whatever the filter.
+        let app = messaging("ff");
+        assert!(shown_names(&app).is_empty());
+        for (query, name) in [("caching", MAREN), ("agenda", RAVI), ("typo", FELIX)] {
+            assert!(
+                app.search_hits(query).iter().any(|h| matches!(h,
+                    SearchHit::Conversation { chat, .. } if app.conversations[*chat].name == name)),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_new_message_picker_under_unread() {
+        // Someone you talk to: the filter goes back to All.
+        let mut app = new_message_after(&[KeyCode::Char('f')]);
+        pick(&mut app, RAVI);
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(RAVI), Some(RAVI))
+        );
+        assert_eq!(app.mode, Mode::Reply);
+
+        // A new person: nothing changes until the first message.
+        let mut app = new_message_after(&[KeyCode::Char('j'), KeyCode::Char('f')]);
+        let tobias = "Tobias Ferreira-Lund";
+        pick(&mut app, tobias);
+        assert_eq!(app.new_chat, Some(tobias));
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+        assert_eq!((app.chat_sel, app.open_chat), (1, None));
+        assert_eq!(shown_names(&app), [MAREN, RAVI]);
+        type_str(&mut app, "Hi");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        assert_eq!(chat_names(&app)[0], tobias, "at the top");
+        assert!(!app.conversations[0].unread && !app.conversations[0].starred);
+        assert_eq!((app.chat_sel, app.open_chat), (0, Some(0)));
+        assert_eq!(under_cursor(&app), Some(tobias));
+        assert_eq!(app.badge(Tab::Messaging), 2);
+
+        // Esc instead: the filter and the cursor as they were.
+        let mut app = new_message_after(&[KeyCode::Char('j'), KeyCode::Char('f')]);
+        pick(&mut app, tobias);
+        type_str(&mut app, "Hi");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+        assert_eq!((under_cursor(&app), app.open_chat), (Some(RAVI), None));
+        assert_eq!(chat_names(&app).len(), 4);
+
+        // Under Starred the first message goes back to All too.
+        let mut app =
+            new_message_after(&[KeyCode::Char('s'), KeyCode::Char('f'), KeyCode::Char('f')]);
+        pick(&mut app, tobias);
+        assert_eq!(app.chat_filter, ChatFilter::Starred);
+        type_str(&mut app, "Hi");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        assert_eq!(under_cursor(&app), Some(tobias));
+        assert_eq!(open_name(&app), Some(tobias));
+    }
+
+    #[test]
+    fn m_on_a_profile_and_the_casey_notification_under_a_filter() {
+        // `m` on Maren Holt's profile from Home, the list on Unread.
+        let mut app = messaging("fj1v");
+        assert_eq!(viewing(&app), Some(MAREN));
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(
+            (app.tab, app.chat_filter),
+            (Tab::Messaging, ChatFilter::All)
+        );
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(MAREN), Some(MAREN))
+        );
+        // Starred and her starred: kept.
+        let mut app = messaging("sff1v");
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(app.chat_filter, ChatFilter::Starred);
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(MAREN), Some(MAREN))
+        );
+        // `m` on Tobias Ferreira-Lund's (no conversation): an empty thread,
+        // nothing else changes.
+        let mut app = messaging("fj1jv");
+        assert_eq!(viewing(&app), Some("Tobias Ferreira-Lund"));
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(app.new_chat, Some("Tobias Ferreira-Lund"));
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+        assert_eq!((under_cursor(&app), app.open_chat), (Some(RAVI), None));
+
+        // Casey Lindqvist with no conversation, under Unread: his empty
+        // thread changes neither, and the congratulations goes to All.
+        let mut app = messaging("fj");
+        press(&mut app, KeyCode::Char('5'));
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.new_chat, Some(CASEY));
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+        assert_eq!((under_cursor(&app), app.open_chat), (Some(RAVI), None));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(CASEY), Some(CASEY))
+        );
+
+        // With his conversation, marked unread, under Starred: All.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('u'));
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(app.chat_filter, ChatFilter::Starred);
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(CASEY), Some(CASEY))
+        );
+        assert!(!app.conversations[0].unread);
+        assert_eq!(app.reply.text(), CONGRATULATIONS);
+        // Under Unread, where he shows until opening reads him: All.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('u'));
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(shown_names(&app)[0], CASEY);
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.chat_filter, ChatFilter::All);
+        assert_eq!(
+            (under_cursor(&app), open_name(&app)),
+            (Some(CASEY), Some(CASEY))
+        );
+    }
+
+    #[test]
+    fn an_empty_filtered_list_ignores_every_row_key() {
+        // Starred, empty, with nothing open; Unread, emptied by `u`, with
+        // Ines Okonkwo's thread open; and Unread with no conversations.
+        let mut none = messaging("xyxyxyxy");
+        press(&mut none, KeyCode::Char('f'));
+        let states = [
+            ("starred", messaging("ff")),
+            ("unread", messaging("jj\n\u{1b}kkujuf")),
+            ("no conversations", none),
+        ];
+        for (what, state) in states {
+            assert!(shown_names(&state).is_empty(), "{what}");
+            assert_eq!(under_cursor(&state), None, "{what}");
+            for code in [
+                KeyCode::Enter,
+                KeyCode::Char('j'),
+                KeyCode::Char('k'),
+                KeyCode::Down,
+                KeyCode::Up,
+                KeyCode::Char('v'),
+                KeyCode::Char('u'),
+                KeyCode::Char('x'),
+                KeyCode::Char('s'),
+            ] {
+                let mut app = messaging("");
+                app.conversations = state.conversations.clone();
+                app.chat_sel = state.chat_sel;
+                app.chat_filter = state.chat_filter;
+                app.open_chat = state.open_chat;
+                let before = world(&app);
+                let stars = starred_flags(&app);
+                press(&mut app, code);
+                assert_eq!(world(&app), before, "{what} {code:?}");
+                assert_eq!(starred_flags(&app), stars, "{what} {code:?}");
+                assert_eq!(app.status, None, "{what} {code:?}");
+                assert_eq!(app.confirm, None, "{what} {code:?}");
+                assert_eq!(app.profile_page, None, "{what} {code:?}");
+                assert_eq!(app.chat_filter, state.chat_filter, "{what} {code:?}");
+            }
+            // `f` and `n` still work.
+            let mut app = state;
+            let filter = app.chat_filter;
+            press(&mut app, KeyCode::Char('f'));
+            assert_eq!(app.chat_filter, filter.next(), "{what}");
+            press(&mut app, KeyCode::Char('n'));
+            assert!(app.new_message.is_some(), "{what}");
+        }
+        // The open thread stays open on the emptied Unread list.
+        let app = messaging("jj\n\u{1b}kkujuf");
+        assert_eq!(open_name(&app), Some(INES));
+    }
+
+    #[test]
+    fn s_and_f_are_typed_in_text_boxes_and_do_nothing_elsewhere() {
+        // Typed in the reply box, an empty thread's and the New message
+        // picker, with nothing starred or filtered.
+        let mut reply = messaging("\n");
+        type_str(&mut reply, "sf");
+        assert_eq!(reply.reply.text(), "sf");
+        let mut empty = new_message_after(&[]);
+        pick(&mut empty, "Tobias Ferreira-Lund");
+        type_str(&mut empty, "sf");
+        assert_eq!(empty.reply.text(), "sf");
+        let mut picker = new_message_after(&[]);
+        type_str(&mut picker, "sf");
+        assert_eq!(to_filter(&picker), Some("sf"));
+        let mut search = messaging("/");
+        type_str(&mut search, "sf");
+        assert_eq!(query_of(&search).text(), "sf");
+        for app in [&reply, &empty, &picker, &search] {
+            assert_eq!(starred_flags(app), [false; 4]);
+            assert_eq!(app.chat_filter, ChatFilter::All);
+            assert_eq!(app.status, None);
+        }
+
+        // Nothing at all on My Network, Notifications and profiles.
+        let places: [(&str, &str); 4] = [
+            ("network", "2"),
+            ("notifications", "5"),
+            ("profile from messaging", "v"),
+            ("profile from home", "1v"),
+        ];
+        for (what, keys) in places {
+            for ch in ['s', 'f'] {
+                let mut app = messaging(keys);
+                let before = world(&app);
+                let page = app.profile_page;
+                press(&mut app, KeyCode::Char(ch));
+                assert_eq!(world(&app), before, "{what} {ch}");
+                assert_eq!(app.profile_page, page, "{what} {ch}");
+                assert_eq!(starred_flags(&app), [false; 4], "{what} {ch}");
+                assert_eq!(app.chat_filter, ChatFilter::All, "{what} {ch}");
+                assert_eq!(app.job_filter, JobFilter::All, "{what} {ch}");
+                assert_eq!(app.status, None, "{what} {ch}");
+                assert!(app.send.is_none(), "{what} {ch}");
+            }
+        }
+    }
+
+    #[test]
+    fn replies_and_shared_posts_never_move_a_conversation_in_or_out() {
+        // A reply to Maren Holt's thread under Starred.
+        let mut app = messaging("sff\n");
+        type_str(&mut app, "hello");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.chat_filter, ChatFilter::Starred);
+        assert_eq!(shown_names(&app), [MAREN]);
+        assert_eq!(app.conversations[0].messages.len(), 4);
+        // A post shared to Ravi Tenorio, unread, under Unread.
+        let mut app = messaging("fj1s");
+        type_str(&mut app, "ravi");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.status, Some("Post sent"));
+        press(&mut app, KeyCode::Char('4'));
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+        assert_eq!(
+            (shown_names(&app), under_cursor(&app)),
+            (vec![MAREN, RAVI], Some(RAVI))
+        );
+        assert!(app.conversations[1].unread);
+        // The Send picker offers every conversation, whatever the filter.
+        let mut app = messaging("ff1");
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(recipient_names(&app, ""), [MAREN, RAVI, INES, FELIX]);
+    }
+
+    #[test]
+    fn f_on_messaging_steps_its_own_filter_not_the_jobs_one() {
+        let mut app = jobs_tab();
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char('4'));
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+        assert_eq!(app.job_filter, JobFilter::Remote);
+        // From the reply box it is typed instead.
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(app.reply.text(), "f");
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
     }
 }

@@ -20,7 +20,9 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::App;
 use crate::app::Card;
+use crate::app::ChatFilter;
 use crate::app::JobFilter;
+use crate::app::ListFilter;
 use crate::app::Mode;
 use crate::app::NetworkItem;
 use crate::app::NewMessagePicker;
@@ -594,37 +596,50 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
         ],
         // `f filter` took `tab next`'s place; see `jobs_hints`.
         (Tab::Jobs, Mode::Browse) => jobs_hints(app),
-        // `u` and `x` took `tab next`'s place; see `messaging_hints`.
+        // `u` and `x` took `tab next`'s place, and `s` and `f` took
+        // `1-5 tabs`' and `v profile`'s; see `messaging_hints`.
         (Tab::Messaging, Mode::Browse) => messaging_hints(app),
         (Tab::Notifications, Mode::Browse) => notifications_hints(app),
     }
 }
 
-/// The Messaging list's hints, from the list and the conversation under the
-/// cursor. `u unread` and `x delete` took `tab next`'s place, as `f filter`
-/// did on Jobs: with all three the set would be 88 columns. `Tab` still
-/// works. `u` says what it will do to the conversation under the cursor:
-/// `u read` on an unread one, `u unread` on a read one. `n new` stays right
-/// after `enter open`, the two ways to open a thread, and `u` and `x`, which
-/// act on the row, follow. `j/k move` needs two conversations, as on
-/// Notifications. With none, only `n new  1-5 tabs  q quit` is left, since
-/// `Enter`, `j`, `k`, `u`, `x` and `v` do nothing there.
+/// The Messaging list's hints, from the filtered list and the conversation
+/// under the cursor, in the order
+/// `j/k move  enter open  n new  u <verb>  s <verb>  x delete  f filter  q quit`.
+/// `u` says what it will do to the conversation under the cursor, `u read`
+/// on an unread one and `u unread` on a read one, and `s` likewise, `s star`
+/// or `s unstar`. `n new` stays right after `enter open`, the two ways to
+/// open a thread; `u`, `s` and `x`, which act on the row, follow; then
+/// `f filter`, which acts on the list. To make room for `s` and `f` (with
+/// them the old set would be 98 columns), the list dropped `1-5 tabs` and
+/// `v profile`, as Home dropped `1-5 tabs` for `v profile`: the header shows
+/// the tab numbers, and `v` is the profile key everywhere, named on Home,
+/// the post view and My Network. Both still work. `j/k move` needs two shown
+/// conversations, as on Notifications. With none shown, only
+/// `n new  f filter  1-5 tabs  q quit` is left, since `Enter`, `j`, `k`, `u`,
+/// `s`, `x` and `v` do nothing there, and there is room for `1-5 tabs`.
 fn messaging_hints(app: &App) -> Vec<(&'static str, &'static str)> {
     let mut hints = Vec::new();
-    if app.conversations.len() >= 2 {
+    if app.shown_chats().len() >= 2 {
         hints.push(("j/k", "move"));
     }
-    match app.conversations.get(app.chat_sel) {
+    match app.selected_chat().map(|i| &app.conversations[i]) {
         Some(chat) => hints.extend([
             ("enter", "open"),
             ("n", "new"),
             ("u", if chat.unread { "read" } else { "unread" }),
+            ("s", if chat.starred { "unstar" } else { "star" }),
             ("x", "delete"),
-            ("v", "profile"),
+            ("f", "filter"),
+            ("q", "quit"),
         ]),
-        None => hints.push(("n", "new")),
+        None => hints.extend([
+            ("n", "new"),
+            ("f", "filter"),
+            ("1-5", "tabs"),
+            ("q", "quit"),
+        ]),
     }
-    hints.extend([("1-5", "tabs"), ("q", "quit")]);
     hints
 }
 
@@ -2263,16 +2278,23 @@ const SELECT_A_JOB: &str = "Select a job";
 
 /// The list card's title for a card `width` columns wide: ` Jobs for you `
 /// with `All`, otherwise also the filter and how many jobs it shows,
-/// ` Jobs for you · Remote (2) `. On a card too narrow for that it drops
-/// `Jobs for you`, ` Remote (2) `, and narrower still that is cut with `…`,
-/// so it never runs into the corners.
+/// ` Jobs for you · Remote (2) ` (`filtered_title`).
 fn jobs_title(app: &App, width: u16) -> String {
-    if app.job_filter == JobFilter::All {
-        return JOBS_FOR_YOU.to_owned();
+    filtered_title(JOBS_FOR_YOU, app.job_filter, app.shown_jobs().len(), width)
+}
+
+/// A filtered list card's title for a card `width` columns wide: `base`
+/// (` Jobs for you `, ` Messaging `) under the first filter, otherwise also
+/// the filter and how many items it shows, ` Jobs for you · Remote (2) `. On
+/// a card too narrow for that it drops `base`, ` Remote (2) `, and narrower
+/// still that is cut with `…`, so it never runs into the corners.
+fn filtered_title<F: ListFilter>(base: &str, filter: F, shown: usize, width: u16) -> String {
+    if filter.is_all() {
+        return base.to_owned();
     }
     let room = usize_of(width.saturating_sub(2));
-    let short = format!(" {} ({}) ", app.job_filter.label(), app.shown_jobs().len());
-    let long = format!("{}·{short}", JOBS_FOR_YOU);
+    let short = format!(" {} ({shown}) ", filter.label());
+    let long = format!("{base}·{short}");
     if width_of(&long) <= room {
         long
     } else if width_of(&short) <= room {
@@ -2283,19 +2305,17 @@ fn jobs_title(app: &App, width: u16) -> String {
 }
 
 /// The filter pills for a list card `width` columns wide inside its padding,
-/// `All  Remote  Hybrid  On-site  Saved` with the active one bold, light blue
-/// and underlined. Like a list row, it starts after the selection bar's
-/// column. When the whole row doesn't fit, it shows the run of whole pills
-/// that holds the active one and starts as early as possible, with a dim `…`
-/// on each side that leaves pills out. When not even the active pill fits
-/// with a `…`, it shows alone, then without the bar's column, and only on a
-/// card narrower than its label is it cut with `…`.
-fn filter_row(active: JobFilter, width: usize) -> Line<'static> {
-    let pills = JobFilter::ALL;
-    let a = pills
-        .iter()
-        .position(|&f| f == active)
-        .expect("every filter is listed in JobFilter::ALL");
+/// `All  Remote  Hybrid  On-site  Saved` on Jobs and `All  Unread  Starred`
+/// on Messaging, with the active one bold, light blue and underlined. Like a
+/// list row, it starts after the selection bar's column. When the whole row
+/// doesn't fit, it shows the run of whole pills that holds the active one
+/// and starts as early as possible, with a dim `…` on each side that leaves
+/// pills out. When not even the active pill fits with a `…`, it shows alone,
+/// then without the bar's column, and only on a card narrower than its
+/// label is it cut with `…`.
+fn filter_row<F: ListFilter>(active: F, width: usize) -> Line<'static> {
+    let pills = F::all();
+    let a = active.index();
     let last_pill = pills.len() - 1;
     let gap = width_of(PILL_GAP);
     let marker = width_of(MORE_PILLS) + 1;
@@ -2310,7 +2330,7 @@ fn filter_row(active: JobFilter, width: usize) -> Line<'static> {
             + if last < last_pill { marker } else { 0 }
     };
     let text_width = width.saturating_sub(1);
-    let pill_style = |f: JobFilter| {
+    let pill_style = |f: F| {
         if f == active {
             Style::new()
                 .fg(LIGHT_BLUE)
@@ -2351,8 +2371,9 @@ fn filter_row(active: JobFilter, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The filter row and the job rows below it, inside the list card.
-fn jobs_list_areas(inner: Rect) -> [Rect; 2] {
+/// The filter row and the rows below it, inside a filtered list card (Jobs'
+/// and Messaging's).
+fn filtered_list_areas(inner: Rect) -> [Rect; 2] {
     Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner)
 }
 
@@ -2363,7 +2384,7 @@ fn render_jobs(frame: &mut Frame, app: &App, area: Rect) {
     let block = card(&title, false);
     let inner = block.inner(list_area);
     frame.render_widget(block, list_area);
-    let [filter_area, rows_area] = jobs_list_areas(inner);
+    let [filter_area, rows_area] = filtered_list_areas(inner);
     frame.render_widget(
         filter_row(app.job_filter, usize_of(inner.width)),
         filter_area,
@@ -2481,30 +2502,57 @@ fn thread_areas(inner: Rect) -> [Rect; 4] {
     [head, rule, messages, reply]
 }
 
+const MESSAGING: &str = " Messaging ";
 const NO_CONVERSATIONS: &str = "No conversations";
+const NO_UNREAD_CONVERSATIONS: &str = "No unread conversations";
+const NO_STARRED_CONVERSATIONS: &str = "No starred conversations";
+/// Before the age on a starred conversation's name row.
+const STAR: &str = "★ ";
+
+/// The list card's title for a card `width` columns wide: ` Messaging `
+/// with `All`, otherwise also the filter and how many conversations it
+/// shows, ` Messaging · Unread (2) `, cut as `jobs_title` is
+/// (`filtered_title`).
+fn messaging_title(app: &App, width: u16) -> String {
+    filtered_title(MESSAGING, app.chat_filter, app.shown_chats().len(), width)
+}
 
 fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
     let [list_area, thread_area] = messaging_areas(area);
 
-    let block = card(" Messaging ", app.mode == Mode::Browse);
+    let title = messaging_title(app, list_area.width);
+    let block = card(&title, app.mode == Mode::Browse);
     let inner = block.inner(list_area);
     frame.render_widget(block, list_area);
+    // The pill row, then the conversations, as on Jobs.
+    let [filter_area, rows_area] = filtered_list_areas(inner);
+    frame.render_widget(
+        filter_row(app.chat_filter, usize_of(inner.width)),
+        filter_area,
+    );
     let width = usize_of(inner.width.saturating_sub(1));
-    if app.conversations.is_empty() {
+    let shown = app.shown_chats();
+    if shown.is_empty() {
         // Indented one column, where a row's selection bar would be, as
-        // `No notifications` is.
+        // `No notifications` is. `All` shows nothing only with no
+        // conversations at all; the others say what they look for.
+        let message = match app.chat_filter {
+            ChatFilter::All => NO_CONVERSATIONS,
+            ChatFilter::Unread => NO_UNREAD_CONVERSATIONS,
+            ChatFilter::Starred => NO_STARRED_CONVERSATIONS,
+        };
         frame.render_widget(
             Line::styled(
-                format!(" {}", truncate(NO_CONVERSATIONS, width)),
+                format!(" {}", truncate(message, width)),
                 Style::new().fg(DIM),
             ),
-            inner,
+            rows_area,
         );
     }
-    let items = app
-        .conversations
+    let items = shown
         .iter()
-        .map(|chat| {
+        .map(|&i| {
+            let chat = &app.conversations[i];
             let last = chat.messages.last();
             let when = last.map_or_else(String::new, |m| age(m.hours_ago));
             let (dot, name_style, preview_style) = if chat.unread {
@@ -2520,14 +2568,23 @@ fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
                 let who = if m.from_me { "You: " } else { "" };
                 format!("{who}{}", m.body)
             });
-            let name = truncate(chat.name, width.saturating_sub(2 + width_of(&when) + 1));
+            // The star goes just before the age, and the name gives way to
+            // both.
+            let star = if chat.starred { STAR } else { "" };
+            let name = truncate(
+                chat.name,
+                width.saturating_sub(2 + width_of(star) + width_of(&when) + 1),
+            );
             vec![
                 spread(
                     vec![
                         Span::styled(dot, Style::new().fg(LIGHT_BLUE)),
                         Span::styled(name, name_style),
                     ],
-                    vec![Span::styled(when, Style::new().fg(DIM))],
+                    vec![
+                        Span::styled(star, Style::new().fg(LIGHT_BLUE)),
+                        Span::styled(when, Style::new().fg(DIM)),
+                    ],
                     width,
                 ),
                 Line::styled(
@@ -2537,7 +2594,8 @@ fn render_messaging(frame: &mut Frame, app: &App, area: Rect) {
             ]
         })
         .collect();
-    render_list(frame, inner, items, Some(app.chat_sel));
+    let row = shown.iter().position(|&i| Some(i) == app.selected_chat());
+    render_list(frame, rows_area, items, row);
 
     // An empty thread covers the open one until its first message is sent.
     let open = app.open_chat.and_then(|i| app.conversations.get(i));
@@ -6369,7 +6427,7 @@ mod tests {
                     press(&mut app, KeyCode::Char('4'));
                     app
                 },
-                "j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit",
+                "j/k move  enter open  n new  u read  s star  x delete  f filter  q quit",
             ),
             (
                 network_profile(0, ""),
@@ -7578,8 +7636,9 @@ mod tests {
             press(&mut app, KeyCode::Char(key));
             assert_eq!(screen(&app, 120, 30), before, "{key}");
         }
-        // No other tab says `f filter`.
-        for tab in ['1', '2', '4', '5'] {
+        // No other tab but Messaging, which has its own filters, says
+        // `f filter`.
+        for tab in ['1', '2', '5'] {
             let mut app = App::new();
             press(&mut app, KeyCode::Char(tab));
             assert!(!footer_at_80(&app).contains("filter"), "tab {tab}");
@@ -7624,10 +7683,11 @@ mod tests {
         rows_in(&buffer(app, width, height), thread_card(width, height), 1)
     }
 
-    /// The rows inside the Messaging list card's border, trimmed.
+    /// The conversation rows inside the Messaging list card's border,
+    /// trimmed: below the pill row.
     fn list_rows(app: &App, width: u16, height: u16) -> Vec<String> {
         let body = screen_areas(Rect::new(0, 0, width, height))[1];
-        rows_in(&buffer(app, width, height), messaging_areas(body)[0], 1)
+        rows_in(&buffer(app, width, height), messaging_areas(body)[0], 2)
     }
 
     #[test]
@@ -7854,7 +7914,7 @@ mod tests {
         let cases = [
             (
                 in_box(&[KeyCode::Char('4')], "", &[]),
-                "j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit",
+                "j/k move  enter open  n new  u read  s star  x delete  f filter  q quit",
             ),
             (
                 in_box(NEW_MESSAGE, "", &[]),
@@ -7892,7 +7952,7 @@ mod tests {
         }
         assert_eq!(
             hints_line(&hints(&in_box(&[KeyCode::Char('4')], "", &[]))).width(),
-            76
+            73
         );
         // `n new` is only on the Messaging list: not on a thread's reply box,
         // another tab or a profile.
@@ -9527,32 +9587,32 @@ mod tests {
             // Maren Holt, unread, under the cursor.
             (
                 quiet_messaging_after(""),
-                "j/k move  enter open  n new  u read  x delete  v profile  1-5 tabs  q quit",
-                76,
+                "j/k move  enter open  n new  u read  s star  x delete  f filter  q quit",
+                73,
             ),
             // Ines Okonkwo, read.
             (
                 quiet_messaging_after("jj"),
-                "j/k move  enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit",
-                78,
+                "j/k move  enter open  n new  u unread  s star  x delete  f filter  q quit",
+                75,
             ),
             // Maren Holt marked read: the hint follows.
             (
                 quiet_messaging_after("u"),
-                "j/k move  enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit",
-                78,
+                "j/k move  enter open  n new  u unread  s star  x delete  f filter  q quit",
+                75,
             ),
             // One conversation left: nothing to move to.
             (
                 quiet_messaging_after("xyxyxy"),
-                "enter open  n new  u unread  x delete  v profile  1-5 tabs  q quit",
-                68,
+                "enter open  n new  u unread  s star  x delete  f filter  q quit",
+                65,
             ),
-            // None: only `n` acts on the list.
+            // None: only `n` and `f` act on the list.
             (
                 quiet_messaging_after("xyxyxyxy"),
-                "n new  1-5 tabs  q quit",
-                25,
+                "n new  f filter  1-5 tabs  q quit",
+                35,
             ),
         ];
         for (app, want, width) in &cases {
@@ -9757,16 +9817,21 @@ mod tests {
             let s = screen(&app, width, height);
             let rows = body_rows(&app, width, height);
             assert!(rows[0].starts_with("╭ Messaging ─"), "{width}:\n{s}");
-            assert!(rows[1].starts_with("│  No conversations"), "{width}:\n{s}");
+            // Under the pill row.
+            assert!(
+                rows[1].starts_with("│  All  Unread  Starred"),
+                "{width}:\n{s}"
+            );
+            assert!(rows[2].starts_with("│  No conversations"), "{width}:\n{s}");
             assert!(!s.contains('▌'), "nothing selected at {width}:\n{s}");
             assert!(!s.contains('●'), "{width}:\n{s}");
             assert!(s.contains("Select a conversation"), "{width}:\n{s}");
             assert!(!header_row(&app, width, height).contains("Messaging ("));
-            assert_eq!(footer_at_80(&app), "n new  1-5 tabs  q quit");
+            assert_eq!(footer_at_80(&app), "n new  f filter  1-5 tabs  q quit");
         }
         let buf = buffer(&app, 80, 24);
-        assert_eq!(text_between(&buf, 4, 3, 19), "No conversations");
-        assert!((3..19).all(|x| buf[(x, 4)].fg == DIM), "dim");
+        assert_eq!(text_between(&buf, 5, 3, 19), "No conversations");
+        assert!((3..19).all(|x| buf[(x, 5)].fg == DIM), "dim");
         // A message sent from the picker fills the list again.
         let mut app = app;
         press(&mut app, KeyCode::Char('n'));
@@ -9881,6 +9946,409 @@ mod tests {
                             }
                             for cell in buf.content() {
                                 assert!(Span::raw(cell.symbol()).width() <= 1, "{name}");
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    // -------------------------------------------------- Messaging filters
+
+    /// The Messaging list card on a `width`×`height` screen.
+    fn chat_list_card(width: u16, height: u16) -> Rect {
+        messaging_areas(screen_areas(Rect::new(0, 0, width, height))[1])[0]
+    }
+
+    /// A conversation started with Tobias Ferreira-Lund (row 0, read), then
+    /// starred, with the list focused.
+    fn tobias_starred() -> App {
+        let mut app = in_box(NEW_THREAD, "Hi", &[KeyCode::Enter, KeyCode::Esc]);
+        press(&mut app, KeyCode::Char('s'));
+        app.status = None;
+        app
+    }
+
+    #[test]
+    fn a_starred_row_shows_a_star_before_its_age() {
+        let plain = quiet_messaging_after("");
+        let starred = quiet_messaging_after("s");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let list = list_rows(&starred, width, height);
+            assert!(list[0].starts_with("▌● Maren Holt"), "{list:#?}");
+            assert_eq!(list[0], "▌● Maren Holt             ★ 1h", "{list:#?}");
+            // The star is light blue, one column before the age.
+            let buf = buffer(&starred, width, height);
+            let card = chat_list_card(width, height);
+            let y = card.y + 2;
+            let row = rect_row(&buf, card, y);
+            let x = card.x + u16_of(row.chars().position(|c| c == '★').expect("a star"));
+            assert_eq!(buf[(x, y)].fg, LIGHT_BLUE);
+            // Nothing else on the screen changes but the footer.
+            let (a, b) = (
+                body_rows(&plain, width, height),
+                body_rows(&starred, width, height),
+            );
+            let changed: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
+            assert_eq!(changed, [2], "{width}x{height}: only Maren's name row");
+        }
+        // Unstarred again, it reads as it did.
+        let mut app = quiet_messaging_after("s");
+        press(&mut app, KeyCode::Char('s'));
+        app.status = None;
+        assert_eq!(screen(&app, 120, 30), screen(&plain, 120, 30));
+
+        // A long name is cut sooner, so the star and the age still show.
+        let app = tobias_starred();
+        let list = list_rows(&app, 120, 30);
+        assert!(list[0].starts_with("▌  Tobias Ferreira-Lund"), "{list:#?}");
+        assert!(list[0].ends_with("★ now"), "{list:#?}");
+        let list = list_rows(&app, 60, 20);
+        assert_eq!(list[0], "▌  Tobias Ferreira-… ★ now", "{list:#?}");
+        for label in [
+            STAR,
+            MESSAGING,
+            NO_UNREAD_CONVERSATIONS,
+            NO_STARRED_CONVERSATIONS,
+        ] {
+            assert_single_width("messaging filters", label);
+        }
+    }
+
+    /// The pill row of the Messaging list, trimmed.
+    fn chat_pills(app: &App, width: u16, height: u16) -> String {
+        let card = chat_list_card(width, height);
+        let buf = buffer(app, width, height);
+        let row = rect_row(&buf, card, card.y + 1);
+        row.trim_matches(|c| c == '│' || c == ' ').to_owned()
+    }
+
+    #[test]
+    fn the_messaging_pill_row_and_title_at_120_and_80() {
+        let cases = [
+            ("", "All", " Messaging "),
+            ("f", "Unread", " Messaging · Unread (2) "),
+            ("ff", "Starred", " Messaging · Starred (0) "),
+            ("sjsff", "Starred", " Messaging · Starred (2) "),
+        ];
+        for (keys, label, title) in cases {
+            let app = quiet_messaging_after(keys);
+            assert_eq!(app.chat_filter.label(), label);
+            for (width, height) in [(120, 30), (80, 24)] {
+                let what = format!("{keys:?} at {width}x{height}");
+                assert_eq!(
+                    chat_pills(&app, width, height),
+                    "All  Unread  Starred",
+                    "{what}"
+                );
+                let rows = body_rows(&app, width, height);
+                assert!(
+                    rows[0].starts_with(&format!("╭{title}─")),
+                    "{what}: {}",
+                    rows[0]
+                );
+                // Exactly the active pill is bold, light blue and underlined;
+                // the others are dim.
+                let buf = buffer(&app, width, height);
+                let card = chat_list_card(width, height);
+                let y = card.y + 1;
+                let row = rect_row(&buf, card, y);
+                let start = column_of(&row, &format!(" {label}")).expect("the pill") + 1;
+                for (i, ch) in row.chars().enumerate() {
+                    let cell = &buf[(card.x + u16_of(i), y)];
+                    let active = (start..start + label.len()).contains(&i);
+                    assert_eq!(
+                        cell.modifier.contains(Modifier::UNDERLINED),
+                        active,
+                        "{what} {i}"
+                    );
+                    if active {
+                        assert_eq!(cell.fg, LIGHT_BLUE, "{what}");
+                        assert!(cell.modifier.contains(Modifier::BOLD), "{what}");
+                    } else if ch.is_alphanumeric() {
+                        assert_eq!(cell.fg, DIM, "{what} {i}");
+                    }
+                }
+                // The conversations start below it.
+                let list = list_rows(&app, width, height);
+                let first = app
+                    .shown_chats()
+                    .first()
+                    .map(|&i| app.conversations[i].name);
+                if let Some(name) = first {
+                    assert!(list[0].contains(name), "{what}: {list:#?}");
+                }
+            }
+        }
+        // The same drawing as Jobs': the pill row is `filter_row`.
+        for filter in ChatFilter::ALL {
+            let line = filter_row(filter, 30);
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(text, " All  Unread  Starred");
+        }
+    }
+
+    #[test]
+    fn the_messaging_title_and_pills_are_cut_like_jobs() {
+        for filter in ChatFilter::ALL {
+            let label = filter.label();
+            for width in 0..=40u16 {
+                let title = filtered_title(MESSAGING, filter, 12, width);
+                if filter == ChatFilter::All {
+                    assert_eq!(title, MESSAGING);
+                    continue;
+                }
+                let room = usize_of(width.saturating_sub(2));
+                // A card with no room between its corners draws no title.
+                assert!(
+                    width_of(&title) <= room.max(1),
+                    "{label} at {width}: {title:?}"
+                );
+                let long = format!(" Messaging · {label} (12) ");
+                let short = format!(" {label} (12) ");
+                if width_of(&long) <= room {
+                    assert_eq!(title, long);
+                } else if width_of(&short) <= room {
+                    assert_eq!(title, short, "{label} at {width}");
+                } else if room > 0 {
+                    assert!(title.ends_with('…'), "{label} at {width}: {title:?}");
+                }
+            }
+            for width in 0..=40 {
+                let line = filter_row(filter, width);
+                let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(line.width() <= width.max(1), "{label} at {width}: {text:?}");
+                if width_of(label) <= width {
+                    assert!(
+                        text.split_whitespace().any(|w| w == label),
+                        "{label} at {width}: {text:?}"
+                    );
+                }
+            }
+        }
+        // Narrow cards: the run holding the active pill, `…` where pills
+        // are left out.
+        let narrow = |f: ChatFilter, w: usize| -> String {
+            filter_row(f, w)
+                .spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect()
+        };
+        assert_eq!(narrow(ChatFilter::All, 16), " All  Unread …");
+        assert_eq!(narrow(ChatFilter::Unread, 16), " All  Unread …");
+        assert_eq!(narrow(ChatFilter::Starred, 16), " … Starred");
+        // Alone, then without the bar's column, then cut.
+        assert_eq!(narrow(ChatFilter::Starred, 8), " Starred");
+        assert_eq!(narrow(ChatFilter::Starred, 7), "Starred");
+        assert_eq!(narrow(ChatFilter::Starred, 6), "Starr…");
+    }
+
+    #[test]
+    fn an_empty_filtered_list_says_so() {
+        let unread = quiet_messaging_after("jj\n\u{1b}kkujuf");
+        let mut none = quiet_messaging_after("xyxyxyxy");
+        press(&mut none, KeyCode::Char('f'));
+        let cases = [
+            (
+                "ff",
+                quiet_messaging_after("ff"),
+                "No starred conversations",
+                None,
+            ),
+            (
+                "unread",
+                unread,
+                "No unread conversations",
+                Some("Ines Okonkwo"),
+            ),
+            ("none, unread", none, "No unread conversations", None),
+        ];
+        for (what, app, message, open) in cases {
+            for (width, height) in [(120, 30), (80, 24)] {
+                let s = screen(&app, width, height);
+                let rows = body_rows(&app, width, height);
+                assert!(
+                    rows[1].starts_with("│  All  Unread  Starred"),
+                    "{what}:\n{s}"
+                );
+                assert!(
+                    rows[2].starts_with(&format!("│  {message} ")),
+                    "{what}:\n{s}"
+                );
+                let card = chat_list_card(width, height);
+                let buf = buffer(&app, width, height);
+                let y = card.y + 2;
+                let x0 = card.x + 3;
+                let x1 = x0 + u16_of(message.len());
+                assert_eq!(text_between(&buf, y, x0, x1), message);
+                assert!((x0..x1).all(|x| buf[(x, y)].fg == DIM), "{what}: dim");
+                // Nothing selected in the list.
+                for y in card.top()..card.bottom() {
+                    assert!(!rect_row(&buf, card, y).contains('▌'), "{what}:\n{s}");
+                }
+                // The right side keeps the open thread, if any.
+                match open {
+                    Some(name) => {
+                        assert!(rows[0].contains(&format!("╭ {name} ─")), "{what}:\n{s}");
+                    }
+                    None => assert!(s.contains("Select a conversation"), "{what}:\n{s}"),
+                }
+                assert_eq!(
+                    footer_at_80(&app),
+                    "n new  f filter  1-5 tabs  q quit",
+                    "{what}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_seed_example_after_the_first_enter() {
+        let app = messaging_after("f\n");
+        let s = screen(&app, 80, 24);
+        let rows = body_rows(&app, 80, 24);
+        assert!(rows[0].starts_with("╭ Messaging · Unread (1) ─"), "{s}");
+        assert!(rows[0].contains("╭ Maren Holt ─"), "{s}");
+        assert_eq!(list_rows(&app, 80, 24)[0], "▌● Ravi Tenorio             5h");
+        assert!(list_rows(&app, 80, 24)[2].is_empty(), "{s}");
+        assert!(header_row(&app, 80, 24).contains("4 Messaging (1)"), "{s}");
+        // The reply box is focused, so the list card's border is gray.
+        assert_eq!(
+            footer_at_80(&app),
+            "type write  backspace delete  enter send  esc back to list"
+        );
+        let app = messaging_after("f\n\u{1b}\n");
+        let rows = body_rows(&app, 80, 24);
+        assert!(
+            rows[0].starts_with("╭ Messaging · Unread (0) ─"),
+            "{}",
+            rows[0]
+        );
+        assert!(
+            rows[2].starts_with("│  No unread conversations"),
+            "{}",
+            rows[2]
+        );
+        assert!(rows[0].contains("╭ Ravi Tenorio ─"), "{}", rows[0]);
+        assert!(!header_row(&app, 80, 24).contains("Messaging ("));
+    }
+
+    #[test]
+    fn messaging_filter_footers_name_only_what_works() {
+        let cases: [(&str, &str, usize); 7] = [
+            (
+                "f",
+                "j/k move  enter open  n new  u read  s star  x delete  f filter  q quit",
+                73,
+            ),
+            (
+                "s",
+                "j/k move  enter open  n new  u read  s unstar  x delete  f filter  q quit",
+                75,
+            ),
+            // The longest: a read, starred row with others to move to.
+            (
+                "jjs",
+                "j/k move  enter open  n new  u unread  s unstar  x delete  f filter  q quit",
+                77,
+            ),
+            // The hint follows the cursor.
+            (
+                "sj",
+                "j/k move  enter open  n new  u read  s star  x delete  f filter  q quit",
+                73,
+            ),
+            // One shown: nothing to move to.
+            (
+                "f\n\u{1b}",
+                "enter open  n new  u read  s star  x delete  f filter  q quit",
+                63,
+            ),
+            (
+                "jjsff",
+                "enter open  n new  u unread  s unstar  x delete  f filter  q quit",
+                67,
+            ),
+            // None shown: only `n` and `f` act on the list.
+            ("ff", "n new  f filter  1-5 tabs  q quit", 35),
+        ];
+        for (keys, want, width) in cases {
+            let app = quiet_messaging_after(keys);
+            assert_eq!(footer_at_80(&app), want, "{keys:?}");
+            assert_eq!(hints_line(&hints(&app)).width(), width, "{keys:?}");
+            assert!(width <= 80);
+            // Every key it names does something.
+            let make = || quiet_messaging_after(keys);
+            for (key, _) in hints(&app) {
+                if key == "q" {
+                    continue;
+                }
+                // `j/k`: one of them moves, whichever end the cursor is at.
+                assert!(
+                    hint_keys(key).into_iter().any(|code| acts(&make, code)),
+                    "{keys:?}: {key} does something"
+                );
+            }
+        }
+        // The keys it leaves out on an empty list do nothing.
+        let make = || quiet_messaging_after("ff");
+        for ch in ['j', 'k', 'u', 's', 'x', 'v'] {
+            assert!(!acts(&make, KeyCode::Char(ch)), "{ch}");
+        }
+        assert!(!acts(&make, KeyCode::Enter));
+        // `v` and `1-5` still work on the list, unnamed.
+        assert!(acts(&|| quiet_messaging_after(""), KeyCode::Char('v')));
+        assert!(acts(&|| quiet_messaging_after(""), KeyCode::Char('2')));
+    }
+
+    #[test]
+    fn the_messaging_list_stays_inside_its_card_at_every_size() {
+        let mut none = quiet_messaging_after("xyxyxyxy");
+        press(&mut none, KeyCode::Char('f'));
+        let states: Vec<(&str, App)> = vec![
+            ("unread", quiet_messaging_after("f")),
+            ("starred, empty", quiet_messaging_after("ff")),
+            ("starred rows", quiet_messaging_after("sjjjsf")),
+            ("unread after enter", messaging_after("f\n")),
+            ("unread emptied", messaging_after("f\n\u{1b}\n\u{1b}")),
+            ("tobias starred", tobias_starred()),
+            ("no conversations, unread", none),
+        ];
+        std::thread::scope(|scope| {
+            for (name, app) in &states {
+                scope.spawn(move || {
+                    let label = app.chat_filter.label();
+                    let mut terminal =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    for width in 1..=120 {
+                        for height in 1..=30 {
+                            terminal.backend_mut().resize(width, height);
+                            terminal
+                                .draw(|f| draw(f, app))
+                                .unwrap_or_else(|e| panic!("{name} at {width}x{height}: {e}"));
+                            let card = chat_list_card(width, height);
+                            if card.width < 2 || card.height < 2 {
+                                continue;
+                            }
+                            let buf = terminal.backend().buffer();
+                            for y in card.top()..card.bottom() {
+                                let row = rect_row(buf, card, y);
+                                let (l, r) = match y {
+                                    _ if y == card.top() => ('╭', '╮'),
+                                    _ if y + 1 == card.bottom() => ('╰', '╯'),
+                                    _ => ('│', '│'),
+                                };
+                                assert!(
+                                    row.starts_with(l) && row.ends_with(r),
+                                    "{name} at {width}x{height}, row {y}: {row:?}"
+                                );
+                            }
+                            let inner = usize_of(card.width.saturating_sub(4));
+                            if card.height >= 3 && width_of(label) <= inner {
+                                let row = rect_row(buf, card, card.y + 1);
+                                assert!(row.contains(label), "{name} at {width}x{height}: {row:?}");
                             }
                         }
                     }

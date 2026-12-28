@@ -181,6 +181,8 @@ pub(crate) struct Conversation {
     pub headline: &'static str,
     pub messages: Vec<Message>,
     pub unread: bool,
+    /// Starred with `s` on the Messaging list. No seed conversation is.
+    pub starred: bool,
 }
 
 /// What a notification is about: where `Enter` on it takes you.
@@ -646,6 +648,7 @@ pub(crate) fn conversations() -> Vec<Conversation> {
                 ),
             ],
             unread: true,
+            starred: false,
         },
         Conversation {
             name: "Ravi Tenorio",
@@ -659,6 +662,7 @@ pub(crate) fn conversations() -> Vec<Conversation> {
                 msg(false, 5, "No agenda, just catching up."),
             ],
             unread: true,
+            starred: false,
         },
         Conversation {
             name: "Ines Okonkwo",
@@ -673,6 +677,7 @@ pub(crate) fn conversations() -> Vec<Conversation> {
                 msg(true, 28, "Thanks Ines, I'll keep it in mind."),
             ],
             unread: false,
+            starred: false,
         },
         Conversation {
             name: "Felix Abernathy",
@@ -683,6 +688,7 @@ pub(crate) fn conversations() -> Vec<Conversation> {
                 msg(false, 50, "On to the next typo."),
             ],
             unread: false,
+            starred: false,
         },
     ]
 }
