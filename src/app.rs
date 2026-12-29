@@ -455,7 +455,8 @@ pub(crate) struct ProfilePage {
     pub post: usize,
 }
 
-/// A y/n confirm, asking first before something that can't be undone. While
+/// A y/n confirm, asking first before removing a connection or deleting a
+/// conversation (which `z` can still undo right after, `Undo`). While
 /// one is open it takes every key but Ctrl-C (`App::on_confirm_key`). The
 /// variant decides everything that differs between them: the question the
 /// footer asks, what the `y` hint calls it, and what `y` does.
@@ -493,6 +494,44 @@ impl Confirm {
     }
 }
 
+/// A deletion that `z` can still undo: what it took away, where from, and
+/// the stored indexes it moved, so that undoing puts everything back as it
+/// was just before the deleting key. Set by the four deletions together with
+/// their toast, and dropped by the next key, whatever it is (`App::on_key`),
+/// so the offer lasts exactly as long as that toast shows.
+#[derive(Debug, Clone)]
+pub(crate) enum Undo {
+    /// `notifications[index]`, deleted with `x` while selected
+    /// (`notif_sel == index`).
+    Notification {
+        index: usize,
+        notification: Notification,
+    },
+    /// Comment `index` of post `post`, deleted with `x` while selected in
+    /// the post view (`Mode::PostDetail { comment: index }`).
+    Comment {
+        post: PostId,
+        index: usize,
+        comment: Comment,
+    },
+    /// `conversations[index]`, deleted from the Messaging list, with
+    /// `chat_sel` and `open_chat` as they were before: the only two stored
+    /// indexes into `conversations`, both moved by the deletion.
+    Conversation {
+        index: usize,
+        conversation: Conversation,
+        chat_sel: usize,
+        open_chat: Option<usize>,
+    },
+    /// `name`, removed as a connection: `Profile::connections` before, and
+    /// whether removing appended them to `suggestions` (always, in practice).
+    Connection {
+        name: &'static str,
+        connections: u32,
+        suggested: bool,
+    },
+}
+
 /// The selected row on My Network, which spans both sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NetworkItem {
@@ -500,6 +539,7 @@ pub(crate) enum NetworkItem {
     Suggestion(usize),
 }
 
+#[cfg_attr(test, derive(Debug, Clone))]
 pub(crate) struct App {
     pub profile: Profile,
     /// Every post once, newest first. Search goes through these.
@@ -576,6 +616,11 @@ pub(crate) struct App {
     /// field, so two can never be open at once. Takes every key but Ctrl-C.
     pub confirm: Option<Confirm>,
     pub status: Option<&'static str>,
+    /// `Some` while the toast of a deletion shows (`Notification deleted`,
+    /// `Comment deleted`, `Conversation deleted`, `Connection removed`):
+    /// what `z` puts back. Taken by the next key, so only the most recent
+    /// deletion can be undone, and only once.
+    pub undo: Option<Undo>,
     pub should_quit: bool,
 }
 
@@ -623,6 +668,7 @@ impl App {
             profile_page: None,
             confirm: None,
             status: None,
+            undo: None,
             should_quit: false,
         }
     }
@@ -1024,6 +1070,17 @@ impl App {
             return;
         }
         self.status = None;
+        // The offer to undo lasts until this key: `z` takes it, and any
+        // other key drops it and does what it always does. Nothing that can
+        // be showing the offer (Notifications, the post view, the Messaging
+        // list, a profile) does anything with `z`, and no text box has focus.
+        if let Some(undo) = self.undo.take()
+            && key.code == KeyCode::Char('z')
+            && key.modifiers.is_empty()
+        {
+            self.restore(undo);
+            return;
+        }
         if self.search.is_some() {
             self.on_search_key(key);
             return;
@@ -1267,14 +1324,84 @@ impl App {
             headline: m.headline,
             mutual: m.mutual,
         };
-        self.profile.connections = self.profile.connections.saturating_sub(1);
-        if self.network_item_of(name).is_none() {
+        let connections = self.profile.connections;
+        self.profile.connections = connections.saturating_sub(1);
+        let suggested = self.network_item_of(name).is_none();
+        if suggested {
             self.suggestions.push(Suggestion {
                 person,
                 pending: false,
             });
         }
         self.status = Some("Connection removed");
+        self.undo = Some(Undo::Connection {
+            name,
+            connections,
+            suggested,
+        });
+    }
+
+    /// Puts back what `undo` took away, exactly where it was, with the
+    /// selection on it as just before the deleting key (`x`, or `y` in a
+    /// confirm, which stays closed), and toasts what came back. Only one key
+    /// has passed since the deletion, and it was this `z`, so nothing else
+    /// has moved: the indexes it saved are still right.
+    fn restore(&mut self, undo: Undo) {
+        match undo {
+            Undo::Notification {
+                index,
+                notification,
+            } => {
+                let index = index.min(self.notifications.len());
+                self.notifications.insert(index, notification);
+                self.notif_sel = index;
+                self.status = Some("Notification restored");
+            }
+            Undo::Comment {
+                post,
+                index,
+                comment,
+            } => {
+                let Some(p) = self.posts.iter_mut().find(|p| p.id == post) else {
+                    return;
+                };
+                let index = index.min(p.comments.len());
+                p.comments.insert(index, comment);
+                self.mode = Mode::PostDetail { comment: index };
+                self.status = Some("Comment restored");
+            }
+            Undo::Conversation {
+                index,
+                conversation,
+                chat_sel,
+                open_chat,
+            } => {
+                let index = index.min(self.conversations.len());
+                self.conversations.insert(index, conversation);
+                self.chat_sel = chat_sel;
+                self.open_chat = open_chat;
+                self.status = Some("Conversation restored");
+            }
+            Undo::Connection {
+                name,
+                connections,
+                suggested,
+            } => {
+                let Some(m) = self.members.iter_mut().find(|m| m.name == name) else {
+                    return;
+                };
+                m.connected = true;
+                self.profile.connections = connections;
+                if suggested
+                    && let Some(i) = self.suggestions.iter().rposition(|s| s.person.name == name)
+                {
+                    // The last row, so no row above it moves: `network_sel`
+                    // stays on the row it was on before the removal.
+                    self.suggestions.remove(i);
+                }
+                self.status = Some("Connection restored");
+            }
+        }
     }
 
     fn on_home_key(&mut self, code: KeyCode) {
@@ -1437,11 +1564,17 @@ impl App {
         let Some(post) = self.selected_post_mut() else {
             return;
         };
-        post.comments.remove(index);
+        let comment = post.comments.remove(index);
+        let id = post.id;
         self.mode = Mode::PostDetail {
             comment: index.min(post.comments.len().saturating_sub(1)),
         };
         self.status = Some("Comment deleted");
+        self.undo = Some(Undo::Comment {
+            post: id,
+            index,
+            comment,
+        });
     }
 
     /// The comment box is a text box, like search (`TextField::on_key`).
@@ -1646,13 +1779,16 @@ impl App {
                 None => {}
             },
             KeyCode::Char('x') if self.notif_sel < self.notifications.len() => {
-                self.notifications.remove(self.notif_sel);
+                let index = self.notif_sel;
+                let notification = self.notifications.remove(index);
                 // The next one slides under the cursor, or the cursor moves
                 // up when the last one goes, as on My Network.
-                self.notif_sel = self
-                    .notif_sel
-                    .min(self.notifications.len().saturating_sub(1));
+                self.notif_sel = index.min(self.notifications.len().saturating_sub(1));
                 self.status = Some("Notification deleted");
+                self.undo = Some(Undo::Notification {
+                    index,
+                    notification,
+                });
             }
             _ => {}
         }
@@ -1734,8 +1870,10 @@ impl App {
         let Some(chat) = self.conversation_of(name) else {
             return;
         };
+        let (chat_sel, open_chat) = (self.chat_sel, self.open_chat);
+        let mut removed = None;
         self.keeping_chat_row(|app| {
-            app.conversations.remove(chat);
+            removed = Some(app.conversations.remove(chat));
         });
         // With none left, 0, as before filters.
         if self.conversations.is_empty() {
@@ -1751,6 +1889,12 @@ impl App {
             open => open,
         };
         self.status = Some("Conversation deleted");
+        self.undo = removed.map(|conversation| Undo::Conversation {
+            index: chat,
+            conversation,
+            chat_sel,
+            open_chat,
+        });
     }
 
     /// The New message picker is a text box, like the Send picker: Ctrl- and
@@ -9643,5 +9787,602 @@ mod tests {
         press(&mut app, KeyCode::Char('f'));
         assert_eq!(app.reply.text(), "f");
         assert_eq!(app.chat_filter, ChatFilter::Unread);
+    }
+
+    // ------------------------------------------------------------ Undo
+
+    /// The whole app as text, but the toast and the undo offer: what undoing
+    /// must put back exactly, tab, mode, every list, selection, filter and
+    /// draft included.
+    fn everything(app: &App) -> String {
+        let mut app = app.clone();
+        app.status = None;
+        app.undo = None;
+        format!("{app:?}")
+    }
+
+    fn z(app: &mut App) {
+        press(app, KeyCode::Char('z'));
+    }
+
+    /// Presses `x`, then `z`, on Notifications, and checks the notification
+    /// under the cursor comes back exactly where it was, selected.
+    fn assert_notification_undone(app: &mut App, what: &str) {
+        let before = everything(app);
+        let row = app.notif_sel;
+        let text = app.notifications[row].text;
+        let len = app.notifications.len();
+        let markers_before = markers(app);
+        press(app, KeyCode::Char('x'));
+        assert_eq!(app.status, Some("Notification deleted"), "{what}");
+        assert!(app.undo.is_some(), "{what}: the offer");
+        assert_eq!(app.notifications.len(), len - 1, "{what}");
+        z(app);
+        assert_eq!(app.status, Some("Notification restored"), "{what}");
+        assert!(app.undo.is_none(), "{what}: once");
+        assert_eq!(everything(app), before, "{what}");
+        assert_eq!(app.notif_sel, row, "{what}: selected");
+        assert_eq!(app.notifications[row].text, text, "{what}");
+        assert_eq!(markers(app), markers_before, "{what}: the visit goes on");
+        assert_eq!(app.tab, Tab::Notifications, "{what}");
+    }
+
+    #[test]
+    fn z_puts_a_deleted_notification_back_where_it_was() {
+        // Top, middle and last, each with the seed's markers.
+        for row in [0, 2, 4] {
+            let mut app = notifications_at(row);
+            assert_notification_undone(&mut app, &format!("row {row}"));
+            assert_eq!(markers(&app), SEED_MARKERS);
+            assert_eq!(app.badge(Tab::Notifications), 0);
+        }
+        // An unread one deleted from the list (as no visit would leave it):
+        // it comes back unread, and the badge back up.
+        let mut app = notifications_at(1);
+        app.notifications[1].unread = true;
+        assert_eq!(app.badge(Tab::Notifications), 1);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.badge(Tab::Notifications), 0);
+        z(&mut app);
+        assert!(app.notifications[1].unread && app.notifications[1].is_new);
+        assert_eq!(app.badge(Tab::Notifications), 1);
+        // The only one: an empty list comes back with it.
+        let mut app = notifications_at(0);
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Char('x'));
+        }
+        assert_eq!(texts(&app), [App::new().notifications[4].text]);
+        let before = everything(&app);
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.notifications.is_empty());
+        z(&mut app);
+        assert_eq!(everything(&app), before);
+        assert_eq!(
+            app.notification_target(),
+            App::new().notifications[4].target
+        );
+        // Its target comes back too: Casey's opens his message again.
+        let mut app = notifications_at(4);
+        press(&mut app, KeyCode::Char('x'));
+        z(&mut app);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+        assert_eq!(app.reply.text(), CONGRATULATIONS);
+    }
+
+    /// Maren Holt's post view, with comment `index` selected and every
+    /// comment made yours, so `x` deletes any of them.
+    fn your_comments_on_marens_post(index: usize) -> App {
+        let mut app = maren_post_view();
+        let you = app.profile.name;
+        for c in &mut app.posts[0].comments {
+            c.author = you;
+        }
+        for _ in 0..index {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        assert_eq!(app.mode, Mode::PostDetail { comment: index });
+        app
+    }
+
+    #[test]
+    fn z_puts_a_deleted_comment_back_where_it_was() {
+        let len = App::new().posts[0].comments.len();
+        assert_eq!(len, 3);
+        for index in [0, 1, 2] {
+            let mut app = your_comments_on_marens_post(index);
+            let before = everything(&app);
+            let seed = bodies(&app, 0);
+            press(&mut app, KeyCode::Char('x'));
+            assert_eq!(app.status, Some("Comment deleted"));
+            assert_eq!(app.posts[0].comments.len(), 2, "{index}");
+            z(&mut app);
+            assert_eq!(app.status, Some("Comment restored"), "{index}");
+            assert_eq!(everything(&app), before, "{index}");
+            assert_eq!(bodies(&app, 0), seed, "{index}");
+            assert_eq!(app.mode, Mode::PostDetail { comment: index }, "{index}");
+            assert!(app.is_yours(index), "{index}");
+        }
+        // The only comment, on Lucia Brandt's post: it was "No comments yet"
+        // after the delete, and the comment comes back selected.
+        let mut app = App::new();
+        assert!(app.posts[7].comments.is_empty());
+        for _ in 0..7 {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        type_str(&mut app, "Floor three thanks you");
+        press(&mut app, KeyCode::Enter);
+        let before = everything(&app);
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.posts[7].comments.is_empty());
+        z(&mut app);
+        assert_eq!(everything(&app), before);
+        assert_eq!(bodies(&app, 7), ["Floor three thanks you"]);
+        assert_eq!(app.mode, Mode::PostDetail { comment: 0 });
+        // Search finds it again.
+        assert!(
+            app.search_hits("floor three")
+                .contains(&SearchHit::Comment {
+                    post: 7,
+                    comment: 0
+                })
+        );
+    }
+
+    #[test]
+    fn a_comment_deleted_from_a_repost_card_comes_back_to_the_original() {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('r'));
+        press(&mut app, KeyCode::Char('k'));
+        assert!(app.feed[app.post_sel].repost);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        type_str(&mut app, "Mine");
+        press(&mut app, KeyCode::Enter);
+        let before = everything(&app);
+        press(&mut app, KeyCode::Char('x'));
+        z(&mut app);
+        assert_eq!(everything(&app), before);
+        assert_eq!(
+            app.posts[0].comments.last().map(|c| c.body.as_str()),
+            Some("Mine")
+        );
+        assert_eq!(app.post_sel, 0, "still on the repost card");
+    }
+
+    /// Deletes the conversation under the cursor with `x` and `y`, then
+    /// undoes it with `z`, checking everything is back as before `x`.
+    fn assert_conversation_undone(app: &mut App, what: &str) {
+        let before = everything(app);
+        let name = under_cursor(app).expect("a row to delete");
+        let shown = shown_names(app);
+        let open = open_name(app);
+        let badge = app.badge(Tab::Messaging);
+        let filter = app.chat_filter;
+        press(app, KeyCode::Char('x'));
+        press(app, KeyCode::Char('y'));
+        assert_eq!(app.status, Some("Conversation deleted"), "{what}");
+        assert!(!chat_names(app).contains(&name), "{what}");
+        assert!(app.undo.is_some(), "{what}: the offer");
+        z(app);
+        assert_eq!(app.status, Some("Conversation restored"), "{what}");
+        assert_eq!(app.confirm, None, "{what}: the confirm stays closed");
+        assert!(app.undo.is_none(), "{what}: once");
+        assert_eq!(everything(app), before, "{what}");
+        assert_eq!(under_cursor(app), Some(name), "{what}: under the cursor");
+        assert_eq!(shown_names(app), shown, "{what}");
+        assert_eq!(open_name(app), open, "{what}: the same open thread");
+        assert_eq!(app.badge(Tab::Messaging), badge, "{what}");
+        assert_eq!(app.chat_filter, filter, "{what}");
+        let chat = app.conversation_of(name).expect("back");
+        assert!(app.send_recipients("").contains(&chat), "{what}: Send");
+        assert!(
+            app.search_hits(name)
+                .iter()
+                .any(|h| matches!(h, SearchHit::Conversation { chat: c, .. } if *c == chat)),
+            "{what}: search"
+        );
+    }
+
+    #[test]
+    fn z_puts_a_deleted_conversation_back_where_it_was() {
+        // Under All: (keys, open thread before) for the top row with the
+        // open thread below it, a middle row that is the open thread, the
+        // last row with the open thread above it, and a row with none open.
+        let cases: [(&str, Option<&str>, &str); 4] = [
+            ("jj\n\u{1b}kk", Some(INES), MAREN),
+            ("j\n\u{1b}", Some(RAVI), RAVI),
+            ("\n\u{1b}jjj", Some(MAREN), FELIX),
+            ("jj", None, INES),
+        ];
+        for (keys, open, name) in cases {
+            let mut app = messaging(keys);
+            assert_eq!((open_name(&app), under_cursor(&app)), (open, Some(name)));
+            assert_conversation_undone(&mut app, keys);
+            // Its thread is back on the right when it was the open one.
+            assert_eq!(
+                app.open_chat == app.conversation_of(name),
+                open == Some(name)
+            );
+        }
+        // The only one left: an empty list comes back with it.
+        let mut app = messaging("xyxyxy");
+        assert_eq!(chat_names(&app), [FELIX]);
+        assert_conversation_undone(&mut app, "the only one");
+        // Its messages, unread and starred flags come back as they were.
+        let mut app = messaging("s");
+        let seed = messages(&app);
+        let flags = (unread_flags(&app), starred_flags(&app));
+        assert_conversation_undone(&mut app, "starred and unread");
+        assert_eq!(messages(&app), seed);
+        assert_eq!((unread_flags(&app), starred_flags(&app)), flags);
+    }
+
+    #[test]
+    fn a_conversation_deleted_under_a_filter_comes_back_under_the_cursor() {
+        // (setup, starred rows, filter presses then moves, open, under the
+        // cursor): the open thread above, at and below the deleted row,
+        // under Unread and under Starred, and the only shown row.
+        type Case = (
+            &'static str,
+            &'static [usize],
+            &'static str,
+            Option<&'static str>,
+            &'static str,
+        );
+        let cases: [Case; 8] = [
+            // Unread: Maren open (read, so hidden) above Ravi, the only one.
+            ("\n\u{1b}", &[], "f", Some(MAREN), RAVI),
+            // Unread: Ravi open and marked unread again, deleted.
+            ("j\n\u{1b}u", &[], "fj", Some(RAVI), RAVI),
+            // Unread: Ines open, below Maren, who is deleted.
+            ("jj\n\u{1b}", &[], "f", Some(INES), MAREN),
+            // Unread: Felix open, below Ravi, the last row.
+            ("jjj\n\u{1b}", &[], "fj", Some(FELIX), RAVI),
+            // Starred: Maren open, above Ravi.
+            ("\n\u{1b}", &[1, 3], "ff", Some(MAREN), RAVI),
+            // Starred: Ravi open and deleted.
+            ("j\n\u{1b}", &[1, 2], "ff", Some(RAVI), RAVI),
+            // Starred: Felix open, below Maren.
+            ("jjj\n\u{1b}", &[0, 1], "ff", Some(FELIX), MAREN),
+            // Starred: the only starred one, nothing open.
+            ("", &[3], "ff", None, FELIX),
+        ];
+        for (open, stars, filter, open_before, name) in cases {
+            let mut app = messaging(open);
+            for &i in stars {
+                app.conversations[i].starred = true;
+            }
+            for ch in filter.chars() {
+                press(&mut app, KeyCode::Char(ch));
+            }
+            let what = format!("{open:?} {stars:?} {filter:?}");
+            assert_eq!(open_name(&app), open_before, "{what}");
+            assert_eq!(under_cursor(&app), Some(name), "{what}");
+            assert_ne!(app.chat_filter, ChatFilter::All, "{what}");
+            assert_conversation_undone(&mut app, &what);
+        }
+    }
+
+    #[test]
+    fn z_makes_a_removed_connection_a_connection_again() {
+        let mut app = maren_profile();
+        // A second post of hers, selected, to show the selection stays.
+        app.posts[1].author = MAREN;
+        press(&mut app, KeyCode::Char('j'));
+        let before = everything(&app);
+        let suggestions = suggestion_names(&app);
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.status, Some("Connection removed"));
+        assert_eq!(app.profile.connections, 311);
+        assert_eq!(suggestion_names(&app).last(), Some(&MAREN));
+        z(&mut app);
+        assert_eq!(app.status, Some("Connection restored"));
+        assert_eq!(app.confirm, None, "the confirm stays closed");
+        assert_eq!(everything(&app), before);
+        assert!(app.is_connection(MAREN));
+        assert_eq!(app.degree(MAREN), Some(Degree::First));
+        assert_eq!(app.profile.connections, 312);
+        assert_eq!(
+            suggestion_names(&app),
+            suggestions,
+            "the suggestion is gone"
+        );
+        assert_eq!(app.profile_action(MAREN), Some(ProfileAction::Message(0)));
+        assert_eq!(
+            app.profile_page,
+            Some(ProfilePage {
+                name: MAREN,
+                post: 1
+            }),
+            "the profile stays open on the same post"
+        );
+        // `x` asks again, and `m` messages her.
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.confirm, Some(Confirm::RemoveConnection(MAREN)));
+        press(&mut app, KeyCode::Char('n'));
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!((app.tab, open_name(&app)), (Tab::Messaging, Some(MAREN)));
+    }
+
+    #[test]
+    fn undoing_a_removal_keeps_the_my_network_selection_on_its_row() {
+        // On the third suggestion, and on the last row, where the appended
+        // suggestion would have gone next.
+        for (row, item) in [(5, 2), (6, 3)] {
+            let mut app = App::new();
+            press(&mut app, KeyCode::Char('2'));
+            for _ in 0..row {
+                press(&mut app, KeyCode::Char('j'));
+            }
+            assert_eq!(app.network_item(), Some(NetworkItem::Suggestion(item)));
+            app.profile_page = Some(ProfilePage {
+                name: MAREN,
+                post: 0,
+            });
+            let before = everything(&app);
+            press(&mut app, KeyCode::Char('x'));
+            press(&mut app, KeyCode::Char('y'));
+            z(&mut app);
+            assert_eq!(everything(&app), before, "{row}");
+            press(&mut app, KeyCode::Esc);
+            assert_eq!(app.network_sel, row);
+            assert_eq!(app.network_item(), Some(NetworkItem::Suggestion(item)));
+            assert_eq!(app.suggestions.len(), 4, "{row}");
+            // `j` on the last row stays there: nothing was left behind.
+            press(&mut app, KeyCode::Char('j'));
+            assert_eq!(app.network_sel, 6.min(row + 1));
+        }
+        // An invitation accepted from its profile, removed, then undone: a
+        // connection again, not an invitation or a suggestion.
+        let mut app = network_profile(0);
+        let name = viewing(&app).expect("a profile");
+        press(&mut app, KeyCode::Char('a'));
+        let before = everything(&app);
+        assert_eq!(app.profile.connections, 313);
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        z(&mut app);
+        assert_eq!(everything(&app), before);
+        assert!(app.is_connection(name));
+        assert_eq!(app.profile_action(name), Some(ProfileAction::NewMessage));
+        assert_eq!(app.profile.connections, 313);
+    }
+
+    #[test]
+    fn undoing_caseys_removal_gives_his_notification_its_message_back() {
+        let mut app = notifications_at(4);
+        app.profile_page = Some(ProfilePage {
+            name: CASEY,
+            post: 0,
+        });
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.notification_target(), Some(Target::Profile(CASEY)));
+        z(&mut app);
+        assert_eq!(app.status, Some("Connection restored"));
+        assert_eq!(
+            app.notification_target(),
+            Some(Target::Message {
+                name: CASEY,
+                draft: CONGRATULATIONS
+            })
+        );
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(markers(&app), SEED_MARKERS, "the visit goes on");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.tab, app.mode), (Tab::Messaging, Mode::Reply));
+        assert_eq!(app.new_chat, Some(CASEY));
+        assert_eq!(app.reply.text(), CONGRATULATIONS);
+    }
+
+    /// The four deletions, each from the state just before its deleting key
+    /// (`x`, or `y` in an open confirm), and the key.
+    fn deletions() -> Vec<(&'static str, App, char)> {
+        let mut confirm_delete = messaging("");
+        press(&mut confirm_delete, KeyCode::Char('x'));
+        let mut confirm_remove = maren_profile();
+        press(&mut confirm_remove, KeyCode::Char('x'));
+        let mut comment = maren_post_view();
+        press(&mut comment, KeyCode::Char('c'));
+        type_str(&mut comment, "Mine");
+        press(&mut comment, KeyCode::Enter);
+        vec![
+            ("notification", notifications_at(1), 'x'),
+            ("comment", comment, 'x'),
+            ("conversation", confirm_delete, 'y'),
+            ("connection", confirm_remove, 'y'),
+        ]
+    }
+
+    #[test]
+    fn any_other_key_ends_the_offer() {
+        // A key that does nothing, Ctrl-z, a move, a tab switch.
+        let others = [
+            KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT),
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE),
+        ];
+        for (what, start, key) in deletions() {
+            for other in others {
+                let mut app = start.clone();
+                press(&mut app, KeyCode::Char(key));
+                assert!(app.undo.is_some(), "{what}");
+                // The other key does what it does without an offer.
+                let mut without = app.clone();
+                without.undo = None;
+                without.on_key(other);
+                app.on_key(other);
+                assert!(app.undo.is_none(), "{what} {other:?}: the offer ends");
+                assert_eq!(everything(&app), everything(&without), "{what} {other:?}");
+                assert_eq!(app.status, without.status, "{what} {other:?}");
+                // Then `z` does nothing, not even a toast.
+                let after = everything(&app);
+                z(&mut app);
+                assert_eq!(everything(&app), after, "{what} {other:?}");
+                assert_eq!(app.status, None, "{what} {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn z_undoes_once_and_only_the_latest_deletion() {
+        for (what, start, key) in deletions() {
+            let mut app = start.clone();
+            press(&mut app, KeyCode::Char(key));
+            z(&mut app);
+            assert!(
+                app.status.is_some_and(|s| s.ends_with("restored")),
+                "{what}"
+            );
+            let restored = everything(&app);
+            z(&mut app);
+            assert_eq!(everything(&app), restored, "{what}: z twice undoes once");
+            assert_eq!(app.status, None, "{what}: not even a toast");
+        }
+        // Two notifications deleted: `z` brings back only the second.
+        let mut app = notifications_at(0);
+        press(&mut app, KeyCode::Char('x'));
+        let after_first = everything(&app);
+        press(&mut app, KeyCode::Char('x'));
+        z(&mut app);
+        assert_eq!(everything(&app), after_first);
+        z(&mut app);
+        assert_eq!(everything(&app), after_first);
+        assert_eq!(app.notifications.len(), 4);
+    }
+
+    #[test]
+    fn delete_undo_delete_undo_ends_where_it_started() {
+        for (what, start, key) in deletions() {
+            let mut app = start.clone();
+            press(&mut app, KeyCode::Char(key));
+            let deleted = everything(&app);
+            z(&mut app);
+            // The confirm reopens with `x`, as before.
+            if key == 'y' {
+                press(&mut app, KeyCode::Char('x'));
+            }
+            assert_eq!(everything(&app), everything(&start), "{what}");
+            press(&mut app, KeyCode::Char(key));
+            assert_eq!(everything(&app), deleted, "{what}: deleted again");
+            z(&mut app);
+            if key == 'y' {
+                press(&mut app, KeyCode::Char('x'));
+            }
+            assert_eq!(everything(&app), everything(&start), "{what}: back again");
+        }
+    }
+
+    #[test]
+    fn z_without_an_offer_does_nothing() {
+        let mut states: Vec<(&str, App)> = vec![
+            ("feed", App::new()),
+            ("post view", maren_post_view()),
+            ("notifications", notifications_at(1)),
+            ("messaging", messaging("")),
+            ("profile", maren_profile()),
+        ];
+        for tab in ['2', '3'] {
+            let mut app = App::new();
+            press(&mut app, KeyCode::Char(tab));
+            states.push(("tab", app));
+        }
+        // After a toast that isn't a deletion's.
+        let mut liked = messaging("");
+        press(&mut liked, KeyCode::Char('u'));
+        assert_eq!(liked.status, Some("Marked as read"));
+        assert!(liked.undo.is_none());
+        states.push(("after another toast", liked));
+        for (what, mut app) in states {
+            let before = everything(&app);
+            z(&mut app);
+            assert_eq!(everything(&app), before, "{what}");
+            assert_eq!(app.status, None, "{what}");
+        }
+    }
+
+    #[test]
+    fn nothing_deleted_gives_no_undo() {
+        // `n` and `Esc` on either confirm.
+        for (what, start, _) in deletions().into_iter().skip(2) {
+            for code in [KeyCode::Char('n'), KeyCode::Esc] {
+                let mut app = start.clone();
+                press(&mut app, code);
+                assert!(app.undo.is_none(), "{what} {code:?}");
+                let before = everything(&app);
+                z(&mut app);
+                assert_eq!(everything(&app), before, "{what} {code:?}");
+                assert_eq!(app.status, None);
+            }
+        }
+        // `x` on someone else's comment, and on a post with none.
+        let mut app = maren_post_view();
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.undo.is_none());
+        let mut app = App::new();
+        for _ in 0..7 {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.undo.is_none());
+        // `x` with no notifications, and the confirm on an empty list.
+        let mut app = notifications_at(0);
+        for _ in 0..5 {
+            press(&mut app, KeyCode::Char('x'));
+        }
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.undo.is_none() && app.status.is_none());
+        let mut app = messaging("xyxyxyxyj");
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.undo.is_none() && app.confirm.is_none());
+        // `x` on a suggestion's profile.
+        let mut app = network_profile(3);
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.undo.is_none());
+    }
+
+    #[test]
+    fn z_is_typed_in_every_text_box() {
+        // Straight after a deletion too: the key that focused the box ended
+        // the offer.
+        let mut app = your_comments_on_marens_post(1);
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('c'));
+        z(&mut app);
+        assert_eq!(app.comment_draft.text(), "z");
+        assert_eq!(app.posts[0].comments.len(), 2, "nothing restored");
+        let mut app = messaging("");
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        press(&mut app, KeyCode::Enter);
+        z(&mut app);
+        assert_eq!(app.reply.text(), "z");
+        assert_eq!(app.conversations.len(), 3, "nothing restored");
+        for (what, mut app, read, _) in text_boxes() {
+            z(&mut app);
+            assert_eq!(read(&app).text(), "z", "{what}");
+            assert_eq!(app.status, None, "{what}");
+        }
+        let mut app = messaging("n");
+        z(&mut app);
+        assert_eq!(app.new_message.as_ref().map(|p| p.query.text()), Some("z"));
+    }
+
+    #[test]
+    fn ctrl_c_quits_while_the_offer_shows() {
+        for (what, mut app, key) in deletions() {
+            press(&mut app, KeyCode::Char(key));
+            ctrl(&mut app, KeyCode::Char('c'));
+            assert!(app.should_quit, "{what}");
+        }
     }
 }

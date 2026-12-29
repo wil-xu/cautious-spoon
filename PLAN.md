@@ -31,8 +31,12 @@ disagree, fix whichever one is wrong. Don't let them drift apart.
   `y`/`n` confirm),
   clearing notifications, opening what a notification is about (a
   profile, or a message to someone with the congratulations already
-  written) and deleting the ones you don't want. `/` searches people, jobs, posts,
-  comments and messages and jumps to the result. `v` opens the profile of
+  written) and deleting the ones you don't want. Each of those four
+  deletions (a notification, your comment, a conversation, a connection)
+  can be taken back with `z` while its toast shows (the footer adds
+  `z undo`, as LinkedIn's snackbar offers Undo): it comes back exactly
+  where it was, selected, as if it had never gone. `/` searches people,
+  jobs, posts, comments and messages and jumps to the result. `v` opens the profile of
   the person under the selection: who they are, what they've done and what
   they've posted, in one place. Every text box (the composer, the comment
   and reply boxes, search, the Send picker and the New message picker) has
@@ -160,7 +164,8 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     `App::badge` computes them from the data on every frame, so they are never
     stale.
 - **Footer:** key hints for the current tab and mode. A toast replaces them
-  (white on blue) until the next key press. Every hint set fits on one line at
+  (white on blue) until the next key press; a deletion's toast is followed
+  by `z undo` (below). Every hint set fits on one line at
   80 columns. **A hint names only a key that does something right now.**
   Most sets are fixed: Home, My Network, the
   reaction bar's, `←/→ choose  enter react  esc cancel` (37), and the
@@ -308,6 +313,24 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     conversation started with Tobias Ferreira-Lund, is
     `Delete conversation with Tobias Ferreira-Lund?  y delete  n cancel`
     (68 columns with the padding); the seed's four are at most 63.
+  - **The undo offer** follows each of the four deletions' toasts, drawn
+    the way a confirm's question is followed by its hints: the toast as
+    always, white on blue and bold with a space each side, then `z undo`
+    drawn like any hint (`render_footer` adds `undo_hints`, which is
+    `z undo` exactly while `App::undo` is set, and nothing otherwise). So
+    the footer reads `Notification deleted  z undo` (30 columns with the
+    padding, the longest), `Comment deleted  z undo`,
+    `Conversation deleted  z undo` or `Connection removed  z undo`. The
+    toast text (`app.status`) is unchanged, and no other toast gets
+    `z undo`. The offer lasts exactly as long as the toast: until the next
+    key press. `z` then undoes the deletion and toasts
+    `Notification restored`, `Comment restored`, `Conversation restored`
+    or `Connection restored`, with no `z undo`, since only the most recent
+    deletion can be undone, once. Any other key, even one that does
+    nothing, ends the offer and does what it always does, and the footer
+    is that key's toast or the hints again. A terminal has no snackbar
+    timer to wait out, so the next key is the window, and the footer
+    names `z` only while it would undo.
   - **The text boxes' footers** are fixed sets plus `←/→ cursor`, last,
     once the box holds text: in an empty box the arrows have nowhere to go,
     as `j/k comments` needs two comments. It says `cursor`, not `move`,
@@ -593,7 +616,12 @@ The screen is a header (3 rows), a body, and a footer (1 row).
     it and toasts "Comment deleted". The count, on the card too, follows, and
     deleting a post's only comment brings back "No comments yet". `x` on
     someone else's comment does nothing, and every seed comment is someone
-    else's.
+    else's. While the toast shows, followed by `z undo` (see "Layout"),
+    `z` puts the same comment back at its old place in the same post,
+    selected, and toasts "Comment restored": the count, in the post view
+    and on the feed card, goes back up, and "No comments yet" goes away if
+    it was the only one. From a repost card it goes back to the original,
+    as everything there does. `x` that deletes nothing offers no undo.
 
   Captured from the real binary in a 120×30 tmux pane, after posting
   `Agreed: q1 caching / split shards is the way` on Maren Holt's post and
@@ -720,7 +748,9 @@ The screen is a header (3 rows), a body, and a footer (1 row).
   `+ Connect` (not pending), with their member headline and mutual count,
   as LinkedIn suggests someone you've just disconnected from. Every row
   above stays where it was, so the selection (`network_sel`) stays on the
-  same row. Removing a connection is the only thing that adds a suggestion.
+  same row. Removing a connection is the only thing that adds a suggestion,
+  and undoing the removal (`z`, see "Profile") the only thing that takes one
+  away: the last row goes again, so the selection is still on its row.
 - The selection is one index over invitations followed by suggestions, so `j`
   walks off the last invitation into the first suggestion. The box holding the
   selection gets the light blue border. The invitations box gets at most half
@@ -966,7 +996,9 @@ filter pills, and the open thread.
     the list the same way. Under `All` and `Unread` it stays.
   - **`x` then `y`** deletes under any filter as under `All`: the cursor
     keeps its row in the shown list, clamped, and the open thread keeps
-    naming the same conversation, or none if it was the one deleted.
+    naming the same conversation, or none if it was the one deleted. `z`
+    right after puts it back under the cursor under the same filter: it
+    matched the filter when it went, and comes back unchanged.
   - **Sending a reply or sharing a post** never changes the filter and
     never moves a conversation in or out of the list: neither touches
     `unread` or `starred`.
@@ -1184,11 +1216,58 @@ filter pills, and the open thread.
     as deleting a notification does. The open thread stays open: it is
     still the same conversation on the right, whichever rows moved. If
     the deleted one was the open thread, the right side shows "Select a
-    conversation" again. The badge drops by 1 if it was unread.
-  - **`n` and `Esc`** close the confirm and change nothing, with no toast.
+    conversation" again. The badge drops by 1 if it was unread. The
+    footer is `Conversation deleted  z undo` (see "Layout"). Captured from
+    the real binary in an 80×24 pane on a private tmux server
+    (`tmux -L wundo`) after the confirm capture's keys and `y` (plain text doesn't show that the toast is white on blue and
+    bold and `z undo` drawn as hints):
+
+    ```
+    ╭──────────────────────────────────────────────────────────────────────────────╮
+    │ in     1 Home  2 My Network (3)  3 Jobs  4 Messaging (1)  5 Notifications (3)│
+    ╰──────────────────────────────────────────────────────────────────────────────╯
+    ╭ Messaging ─────────────────────╮╭ Ines Okonkwo ──────────────────────────────╮
+    │  All  Unread  Starred          ││ Ines Okonkwo                               │
+    │ ▌● Ravi Tenorio             5h ││ Technical Recruiter at Harborline Talent   │
+    │ ▌  No agenda, just catching u… ││ ────────────────────────────────────────── │
+    │    Ines Okonkwo             1d ││ Ines Okonkwo · 1d                          │
+    │    You: Thanks Ines, I'll kee… ││   Hi Jordan, thanks for connecting! Let me │
+    │    Felix Abernathy          2d ││   know if you ever want to hear about      │
+    │    On to the next typo.        ││   roles at Harborline.                     │
+    │                                ││                                            │
+    │                                ││ Jordan Vale · 1d                           │
+    │                                ││   Thanks Ines, I'll keep it in mind.       │
+    │                                ││                                            │
+    │                                ││                                            │
+    │                                ││                                            │
+    │                                ││                                            │
+    │                                ││                                            │
+    │                                ││ ╭ Reply ─────────────────────────────────╮ │
+    │                                ││ │ Press enter to reply                   │ │
+    │                                ││ ╰────────────────────────────────────────╯ │
+    ╰────────────────────────────────╯╰────────────────────────────────────────────╯
+     Conversation deleted  z undo
+    ```
+
+    `z` then gave back the confirm capture's screen exactly, Maren Holt
+    under the cursor, `4 Messaging (2)`, Ines Okonkwo's thread still on
+    the right, with the footer the toast `Conversation restored`; the
+    next key brought back
+    `j/k move  enter open  n new  u read  s star  x delete  f filter  q quit`.
+  - **`z`**, while that toast shows, undoes the deletion and toasts
+    `Conversation restored`. The same conversation (its messages,
+    `unread` and `starred`) goes back to its old place in the list, under
+    the cursor, whatever the filter, and the open thread names the
+    conversation it named before: the restored one again if it was the
+    open thread (its thread is back on the right), or the same other one,
+    a row further down again when it was below. The badge goes back up if
+    it was unread, and search and the Send picker find it again. The
+    confirm stays closed. Any other key ends the offer (see "Layout").
+  - **`n` and `Esc`** close the confirm and change nothing, with no toast
+    and no undo.
   - **Every other key does nothing** while the confirm is open (see
     "Confirms" in "Key bindings").
-  - **What follows.** Search no longer finds its messages or it by name,
+  - **What follows** once the offer has gone. Search no longer finds its messages or it by name,
     and the Send picker no longer offers it. The person is still your
     connection: their profile shows ` Message `, and `m` there, picking
     them in the New message picker, or, for Casey Lindqvist, `Enter` on
@@ -1258,7 +1337,11 @@ does).
   slides under it, or it moves to the new last one when the last goes, as
   removing an invitation does on My Network. Deleting doesn't end the
   visit: the rest keep their `●`. The badge doesn't change (the visit
-  already cleared it). A deleted notification is gone for the rest of the
+  already cleared it). While the toast shows, followed by `z undo` (see
+  "Layout"), `z` puts the same notification (its text, age, `unread`,
+  `is_new` and so its `●`, and its target) back at its old place,
+  selected, and toasts "Notification restored". The visit goes on, and the
+  badge is as before. Otherwise a deleted notification is gone for the rest of the
   run, after leaving and coming back too. With none left the card keeps
   its title and shows a dim `No notifications` where the first row's text
   would start, and `x`, `Enter`, `j` and `k` do nothing, not even a toast.
@@ -1543,14 +1626,24 @@ selected. The next key brought the footer
   `Connection removed`. The profile stays open on the same Activity post.
   They aren't told; nothing else changes (see "Messaging" and
   "Notifications" for what follows from no longer being a connection).
-- **`n` and `Esc`** close the confirm and change nothing, with no toast.
-  `Esc` doesn't close the profile; the next one does.
+- **`z`**, while the toast shows, followed by `z undo` (see "Layout"),
+  undoes it and toasts `Connection restored`: they are `1st` again
+  (`Member::connected` set), your connections are back up by one, and the
+  suggestion the removal appended to "People you may know" is gone, with
+  the My Network selection on the same row as before. The confirm stays
+  closed and the profile stays open on the same Activity post, showing
+  ` Message ` again, and after the next key the footer
+  `enter open  m message  x remove  esc back  1-5 tabs  q quit`. Casey
+  Lindqvist's notification opens his message again.
+- **`n` and `Esc`** close the confirm and change nothing, with no toast
+  and no undo. `Esc` doesn't close the profile; the next one does.
 - **Every other key does nothing** while the confirm is open (see
   "Confirms" in "Key bindings").
-- **Nothing undoes it but connecting again**, which in this app only ever
-  reaches `◷ Pending`. An invitation accepted from its profile and then
-  removed there goes 312 → 313 → 312 and ends up a suggestion, not an
-  invitation.
+- **Once the offer has gone, nothing undoes it but connecting again**,
+  which in this app only ever reaches `◷ Pending`. An invitation accepted
+  from its profile and then removed there goes 312 → 313 → 312 and ends up
+  a suggestion, not an invitation (or, with `z` straight away, a
+  connection again at 313).
 - **Where `x` does nothing else:** on a pending invitation's profile it
   ignores the invitation, as before. On a suggestion's (including a
   connection you've removed), an ignored invitation's and your own, it does
@@ -1665,12 +1758,12 @@ struct Role         { title, company, years }
 | `feed: Vec<Card>` | the Home feed, top to bottom. A `Card { post: PostId, repost: bool }` is a post's own card or your repost of it. Every post has exactly one own card, in the order of `posts`, and reposts go in between |
 | `tab: Tab` | `Home`, `Network`, `Jobs`, `Messaging`, `Notifications` |
 | `mode: Mode` | `Browse`, `PostDetail { comment }`, `CommentBox { comment }`, `Composer`, `Reply` |
-| `post_sel`, `network_sel`, `job_sel`, `chat_sel`, `notif_sel` | one selection per list, kept while you visit other tabs. `post_sel` indexes `feed`. `job_sel` indexes `jobs`, and `chat_sel` `conversations`, not the filtered list. `notif_sel` is clamped when a notification is deleted; `chat_sel` keeps its row in the shown list when a conversation is deleted or leaves the filtered list; each is 0 with none left |
+| `post_sel`, `network_sel`, `job_sel`, `chat_sel`, `notif_sel` | one selection per list, kept while you visit other tabs. `post_sel` indexes `feed`. `job_sel` indexes `jobs`, and `chat_sel` `conversations`, not the filtered list. `notif_sel` is clamped when a notification is deleted (and set back on it when `z` restores it); `chat_sel` keeps its row in the shown list when a conversation is deleted or leaves the filtered list; each is 0 with none left |
 | `job_filter: JobFilter` | `All`, `Remote`, `Hybrid`, `OnSite` or `Saved`: which jobs the Jobs list shows. Not persisted, but kept like a selection |
 | `chat_filter: ChatFilter` | `All`, `Unread` or `Starred`: which conversations the Messaging list shows. Not persisted, but kept like a selection. Never touches `open_chat` |
 | `job_scroll` | lines of the Jobs details card scrolled off the top, never more than `job_scroll_max`. Back to 0 when the selected job changes, kept like a selection otherwise |
 | `job_scroll_max` | how far the selected job's details can scroll on the current screen, set by `fit_job_details` |
-| `open_chat: Option<usize>` | the thread shown in Messaging. `None` until you press Enter, and again once that conversation is deleted. Kept, hidden, while an empty thread covers it. Moved with its conversation when one above it is deleted or one is started at the top. Independent of `chat_filter`: a thread the filter hides (opened under `Unread`, so read) stays open, and no filter change or row leaving the list moves it |
+| `open_chat: Option<usize>` | the thread shown in Messaging. `None` until you press Enter, and again once that conversation is deleted (until `z` undoes that). Kept, hidden, while an empty thread covers it. Moved with its conversation when one above it is deleted or one is started at the top, and back when the deletion is undone. Independent of `chat_filter`: a thread the filter hides (opened under `Unread`, so read) stays open, and no filter change or row leaving the list moves it |
 | `new_chat: Option<&'static str>` | the connection whose empty thread is open (picked in the New message picker, or `m` on their profile, with no conversation yet). `Some` only in `Mode::Reply` on Messaging. The first message turns it into a conversation; `Esc` and `set_tab` drop it |
 | `draft`, `reply`, `comment_draft` | composer, reply box and comment box: each a `TextField`, the text and its cursor |
 | `search: Option<Search>` | `Some { query, selected }` while search is open. `query` is a `TextField`, `selected` indexes `App::search_hits` |
@@ -1680,6 +1773,7 @@ struct Role         { title, company, years }
 | `profile_page: Option<ProfilePage>` | `Some { name, post }` while a profile is open over the current tab and mode. `name` is whose (a member's or yours), `post` indexes `App::activity(name)` |
 | `confirm: Option<Confirm>` | `Some` while a y/n confirm is open; one field, so two can never be open at once. `RemoveConnection(name)`: "Remove … as a connection?" over `name`'s profile (the open one), opened by `x` on a connection's profile. `DeleteConversation(name)`: "Delete conversation with …?" over the Messaging list, `name` being whose conversation (the one under the cursor when `x` was pressed), a name rather than an index, so `chat_sel` and `open_chat` stay the only stored indexes into `conversations`; opened by `x` on the list. `y`, `n` and `Esc` close either. The variant gives the question (`question()`), the `y` hint's label (`yes()`: `remove` or `delete`) and what `y` does |
 | `status: Option<&'static str>` | toast text. Every toast is a fixed string. Cleared on the next key press |
+| `undo: Option<Undo>` | `Some` while a deletion's toast shows: what `z` puts back. Set with the toast by the four deletions, taken by the next key whatever it is, so it lives exactly as long as the toast, and only the latest deletion can be undone, once. `Notification { index, notification }`, `Comment { post, index, comment }` (`post` a `PostId`), `Conversation { index, conversation, chat_sel, open_chat }` (both stored indexes as they were before), `Connection { name, connections, suggested }` (the count before, and whether a suggestion was appended). The footer reads it for `z undo` |
 | `should_quit` | checked by the event loop in `main.rs` |
 
 `App` does no I/O. `App::new()` seeds it from `data.rs`, and
@@ -1926,7 +2020,8 @@ struct Role         { title, company, years }
   and is 0 with none left, and `open_chat` keeps naming
   the same conversation: unchanged when it was above the deleted row, one
   less when it was below, `None` when it was the deleted one. Then it
-  toasts "Conversation deleted". The badge is computed, so it drops by 1
+  toasts "Conversation deleted" and keeps the conversation, its index and
+  `chat_sel` and `open_chat` as they were before in `undo`. The badge is computed, so it drops by 1
   if the conversation was unread. `new_chat` is always `None` here, since
   it is `Some` only in `Mode::Reply`, where `x` is typed. The member is
   untouched (`connected` stays set), so `profile_action` gives
@@ -1967,9 +2062,10 @@ struct Role         { title, company, years }
 - **Deleting a notification** (`x` on Notifications) removes
   `notifications[notif_sel]`, clamps `notif_sel` to the list (0 when
   empty), as removing an invitation clamps `network_sel`, and toasts
-  "Notification deleted". It leaves every other `is_new` and `unread`
+  "Notification deleted", keeping the notification and its index in
+  `undo`. It leaves every other `is_new` and `unread`
   alone, so the markers stay and the badge stays 0. With none, `x` does
-  nothing. Notifications are stored nowhere else, so nothing is left
+  nothing and offers no undo. Notifications are stored nowhere else, so nothing is left
   pointing at the deleted one.
 - **Removing an invitation** keeps `network_sel` and clamps it to the list. The
   next row slides under the cursor, or the cursor moves up when the last row
@@ -1995,8 +2091,9 @@ struct Role         { title, company, years }
   "Comment deleted". The selection keeps its index, clamped to the list, as
   removing an invitation does on My Network: the next comment slides under
   the cursor, or the cursor moves up when the last one goes, and an empty
-  list leaves it at 0. Anyone else's comment, or a post with no comments,
-  gets nothing, not even a toast. Reactions, your reaction, `post_sel` and the
+  list leaves it at 0. It keeps the comment, its index and its post's id
+  in `undo`. Anyone else's comment, or a post with no comments,
+  gets nothing, not even a toast or an undo. Reactions, your reaction, `post_sel` and the
   other posts' comments don't change.
 - **Opening a conversation** (`open_conversation`) is shared by `Enter` on
   Messaging, a search jump, `m` and picking someone you talk to in the New
@@ -2050,13 +2147,44 @@ struct Role         { title, company, years }
   `connected`, takes 1 off `Profile::connections`, pushes
   `Suggestion { person, pending: false }` (the member's name, headline and
   `mutual`) onto the end of `suggestions`, unless they are already on My
-  Network, which a connection never is, and toasts "Connection removed".
+  Network, which a connection never is, and toasts "Connection removed",
+  setting `undo` to `Undo::Connection` (see "Undoing a deletion").
   Appending moves no row, so `network_sel` isn't touched. `profile_page`
   is left alone, so the profile stays open on the same post, and
   `conversations`, posts and the other people don't change. The confirm
   can't be open with any other overlay: search, the pickers and the text
   boxes take `x` first, and the confirm swallows `/`, the only key that
   opens one over a profile.
+- **Undoing a deletion** (`App::restore`). `on_key`, after Ctrl-C and
+  clearing the toast, takes `undo` whatever the key is. If the key is `z`
+  with no modifiers it calls `restore` and stops there; otherwise the key
+  goes on as it always has, the offer gone. The offer is only ever set
+  on Notifications, in the post view, on the Messaging list and on a
+  profile, where `z` does nothing, with no text box, overlay, bar or
+  confirm open, so the intercept takes nothing from any other key, and
+  with no offer `z` goes where it always went (typed in every text box,
+  nothing elsewhere). Since `z` is the first key after the deletion,
+  nothing has moved since, so the indexes it saved are still right, and
+  putting back exactly what it changed is the state from just before the
+  deleting key (with the confirm closed):
+  - a notification is inserted at `index` and `notif_sel` set to it (its
+    `unread` and `is_new` come with it, so the badge and the `●` are as
+    before, and the visit goes on);
+  - a comment is inserted at `index` in the post with id `post` (the one
+    under `post_sel`, a repost card's original included) and the mode set
+    to `PostDetail { comment: index }`;
+  - a conversation is inserted at `index`, and `chat_sel` and `open_chat`
+    set back to the values saved before the deletion: the two stored
+    indexes into `conversations`, valid again once it is back. `chat_filter`
+    was never touched, and the conversation matched it, so it is shown
+    under the cursor;
+  - a connection gets `connected` back, `Profile::connections` its saved
+    value (not +1, in case the removal saturated), and, if the removal
+    appended them, their suggestion, the last one, is removed, which
+    moves no row above it, so `network_sel` is unchanged.
+
+  Each then toasts its "… restored". `undo` is `None` again, so a second
+  `z` reaches the tab and does nothing, not even a toast.
 - **The routes out are shared too.** `go_to_post(i, mode)` (Home, on post
   `i`'s own card via `card_of`, then `mode`) is what search's post and
   comment jumps and `Enter` on Activity (`PostDetail { comment: 0 }`) use.
@@ -2073,6 +2201,14 @@ struct Role         { title, company, years }
 ## Key bindings
 
 **Global:** Ctrl-C quits from any mode, including the text boxes.
+
+**Undo:** `z` (no modifiers) right after one of the four deletions, while
+its toast shows with `z undo` after it, undoes that deletion (see
+"Undoing a deletion" in "App state"): `Notification restored`,
+`Comment restored`, `Conversation restored` or `Connection restored`. Any
+other key, Ctrl-`z` and Alt-`z` included, ends the offer and does what it
+does without one. Otherwise `z` does nothing anywhere, not even a toast,
+and is typed in every text box.
 
 Everywhere except the composer, the reply box, the comment box, search, the
 Send picker, the New message picker, the reaction bar and the two
@@ -2096,7 +2232,7 @@ Per tab:
 | Home | `Enter` | open the post view |
 | Home | `p` | open the composer (from the feed, not the post view) |
 | Home | `c` | in the post view, focus the "Add a comment" box with an empty draft. In the feed it does nothing |
-| Home | `x` | in the post view, delete the selected comment if it's yours: "Comment deleted". Otherwise, and in the feed, nothing |
+| Home | `x` | in the post view, delete the selected comment if it's yours: "Comment deleted", then `z` undoes it. Otherwise, and in the feed, nothing |
 | Home | `s` | open the Send picker for the selected post, from the feed or the post view |
 | Home | `r` | repost the selected post to the top of the feed: "Reposted", the selection stays on the same post (and comment, in the post view). "Already reposted" and no change if it is reposted already, including on its repost card |
 | Home | `v` | open the profile of the selected post's author, from the feed or the post view (always the post's author there, whichever comment is selected). On a repost card, the original's author. On a post you published, your own profile |
@@ -2116,7 +2252,7 @@ Per tab:
 | Messaging | `f` | next filter: All → Unread → Starred → All. The selected conversation stays if the new filter shows it, otherwise its first one is selected. The open thread and the badge don't change. Also on an empty list |
 | Messaging | `x` | ask to delete the selected conversation: the footer becomes `Delete conversation with <name>?  y delete  n cancel` and nothing changes until `y`. See "Confirms" below |
 | Notifications | `Enter` | open what the selected notification is about: a profile page over the tab (yours, or Ines Okonkwo's), which keeps the visit going, or a message to Casey Lindqvist with `Congratulations on 5 years, Casey!` in the reply box, which leaves the tab. Nothing on one about nothing |
-| Notifications | `x` | delete the selected notification: "Notification deleted", the next one (or the new last) selected, the other markers kept |
+| Notifications | `x` | delete the selected notification: "Notification deleted", the next one (or the new last) selected, the other markers kept; then `z` undoes it |
 
 `v` does nothing on Jobs and Notifications, and on a profile. `x` does
 nothing in the feed and on Jobs, not even a toast. (Before conversation
@@ -2300,9 +2436,9 @@ like the reaction bar, and change nothing until `y`:
 
 | Confirm | Key | Action |
 |---|---|---|
-| Remove | `y` | remove the connection and close the confirm: `2nd`, connections −1, the last "People you may know" suggestion (`+ Connect`), "Connection removed". The profile stays open on the same Activity post |
+| Remove | `y` | remove the connection and close the confirm: `2nd`, connections −1, the last "People you may know" suggestion (`+ Connect`), "Connection removed", then `z` undoes it. The profile stays open on the same Activity post |
 | Remove | `n` / `Esc` | close the confirm and change nothing, with no toast. `Esc` doesn't close the profile |
-| Delete | `y` | delete the conversation and close the confirm: gone from the list, the next row under the cursor (or the new last), the open thread still open unless it was the one deleted, the badge −1 if it was unread, "Conversation deleted" |
+| Delete | `y` | delete the conversation and close the confirm: gone from the list, the next row under the cursor (or the new last), the open thread still open unless it was the one deleted, the badge −1 if it was unread, "Conversation deleted", then `z` undoes it |
 | Delete | `n` / `Esc` | close the confirm and change nothing, with no toast |
 
 Every other key does nothing, including `q`, `x`, `u`, `m`, `c`, `a`,
@@ -2324,7 +2460,7 @@ workedin/
     main.rs     ratatui::init()/restore() plus cursor::Show, the panic hook, the event loop
                 (which fits the job details scroll to the screen before each frame)
     app.rs      state, key handling, badges, search, sending, messaging, profiles,
-                notification targets. No rendering, no I/O
+                notification targets, undo. No rendering, no I/O
     data.rs     seed profile, posts, news, people, jobs, conversations, notifications,
                 and one member profile per person
     ui.rs       draw(frame, &App): all rendering, pure
@@ -2374,9 +2510,9 @@ normal screen. The injected panic was then removed.
 
 ## Testing
 
-335 unit tests, run with `cargo test` (about 25 s):
+356 unit tests, run with `cargo test` (about 25 s):
 
-- **`app.rs`** (189), on the seed data:
+- **`app.rs`** (204), on the seed data:
   - Like adds 1 to reactions and a second press restores the count.
   - The post view opens on Enter, `j`/`k` walk its comments, and Esc returns
     to the same post. Switching tabs closes it.
@@ -3041,7 +3177,55 @@ normal screen. The injected panic was then removed.
     - A reply under Starred and a post shared to unread Ravi under Unread
       move no row in or out; the Send picker lists all four conversations
       over an empty Starred list.
-- **`ui.rs`** (146), rendering into a `TestBackend`:
+  - Undo, with `everything` (the whole `App` as `Debug` text, toast and
+    offer aside; `App` derives `Debug` and `Clone` in tests only) as the
+    "exactly as before" check:
+    - Notifications: `x` then `z` on the top, a middle and the last row
+      gives back `everything` from before `x`, "Notification restored",
+      the row selected, the seed markers and badge 0; an unread one comes
+      back unread with the badge back up; the only one left comes back to
+      an empty list with its target; Casey Lindqvist's, restored, opens
+      his message with the draft.
+    - Comments: with Maren Holt's three comments made yours, each of the
+      three rows deleted and restored, selected, the bodies in order;
+      Lucia Brandt's only comment back over an empty list, selected and
+      found by search again; one deleted from a repost card goes back to
+      the original with the repost card still selected.
+    - Conversations, each checked by one helper: `everything`, the name
+      under the cursor, the shown rows, the open thread's name, the badge,
+      the filter, the Send picker and search. Under All: the top row with
+      the open thread below, a middle row that is the open thread, the
+      last row with the open thread above, a row with none open, the only
+      one left, and a starred unread one with its messages and flags.
+      Under Unread and Starred: the open thread above, at and below the
+      deleted row, and the only shown row, eight cases.
+    - Connections: Maren Holt removed and restored from her second post
+      gives back `everything`, `1st`, 312, the seed suggestions,
+      `Message(0)`, the same Activity post, `x` asking again and `m`
+      messaging her. Opened over My Network on the third suggestion and on
+      the last row, `network_sel` and its item are the same after `Esc`.
+      An invitation accepted on its profile, removed and restored is a
+      connection at 313 with `NewMessage`. Casey Lindqvist's removal
+      undone gives his notification `Target::Message` back, the visit
+      going on, and `Enter` his prefilled empty thread.
+    - The window, for all four deletions: `w`, `F5`, Ctrl-`z`, Alt-`z`,
+      `j` or `1` after the deletion does exactly what it does with no
+      offer (`everything` and the toast compared against a copy with
+      `undo` cleared), and a `z` after it changes nothing and toasts
+      nothing. `z` twice undoes once; after two notifications deleted, `z`
+      brings back only the second. Delete, undo, delete, undo ends where it
+      started, each deletion equal to the first.
+    - `z` with no offer changes nothing and toasts nothing in the feed,
+      the post view, on Notifications, Messaging, a profile, My Network,
+      Jobs and after a toast that isn't a deletion's. `n` and `Esc` on
+      both confirms, `x` on someone else's comment, on a post with no
+      comments, with no notifications, on an empty Messaging list and on a
+      suggestion's profile give no undo. `z` is typed in the comment box
+      and the reply box right after a deletion (restoring nothing), and in
+      the composer, the comment box, the reply box, search, the Send
+      picker and the New message picker. Ctrl-C quits while the offer
+      shows.
+- **`ui.rs`** (152), rendering into a `TestBackend`:
   - The helpers `age`, `thousands`, `count`, `wrap`, `hard_wrap`,
     `truncate` and `first_visible`, plus `width_of`, `head` and `tail`
     (`around_cursor` and `wrap_with_cursor` under "Cursor rendering"). The
@@ -3729,6 +3913,33 @@ normal screen. The injected panic was then removed.
       row of the list card starts and ends with its border, and the active
       pill shows whole whenever the card has room for it.
 
+  - Undo, on the four offers (the second notification, your comment on
+    Maren Holt's post, Maren Holt's conversation with Ines Okonkwo's
+    thread open, and Maren Holt's connection):
+    - At 120×30 and 80×24 the footer reads exactly ` <toast>  z undo `,
+      the toast's cells white on `BLUE` and bold, then each `z undo` cell
+      as `hints_line` gives it, not on blue, within 80 columns; at 80×24,
+      trimmed, `Notification deleted  z undo` and the other three.
+    - After `w`, `j` or `1` the footer has no `z undo` and no toast; after
+      `z` it ends in `restored` with no `z undo`. `Marked as read`,
+      `Starred` and `Job saved` have no `z undo`.
+    - After `z`, every row above the footer at 120×30, 80×24 and 60×20
+      equals the screen from just before the deleting key (the confirm
+      closed), and after one more key the footer does too.
+    - A restored comment shows `4 comments` in the post view, selected
+      (`┃ Jordan Vale · now`), and on the feed card; Lucia Brandt's only
+      comment brings back `· 1 comment` and drops "No comments yet". The
+      restored conversation is `▌● Maren Holt` with Ines's thread titled
+      on the right and `(2)`, then the seed footer; the open thread
+      deleted and restored is back on the right. Maren Holt restored reads
+      `Maren Holt · 1st` with ` Message `, then
+      `enter open  m message  x remove  esc back  1-5 tabs  q quit`, and
+      Home's `Connections      312`.
+    - Each offer at every size from 1×1 to 140×40: no panic, every cell
+      above the footer equal to the same state with no offer, the footer
+      ` <toast>  z undo ` cut on the right (whole wherever it fits),
+      exactly the screen's width, and no double-width cell.
+
 These were checked by breaking the code on purpose and restoring it:
 case-sensitive matching fails 8 tests (including the `BRIGHT` one), taking
 highlight offsets from the lowercased string fails the `match_ranges` and
@@ -4309,6 +4520,68 @@ Okonkwo's row with the toast `Starred`, and the next keys the footer with
 `u unread  s unstar`. `q` quit cleanly. The New message, empty thread and
 delete confirm captures in "Messaging" were then taken again (`tmux -L
 wfilt2`) and differ from the old ones only by the pill row.
+
+For undo, each break was caught and then restored: not setting
+`open_chat` back fails 4 tests (including
+`a_conversation_deleted_under_a_filter_comes_back_under_the_cursor` and
+`an_undone_conversation_and_connection_show_again`); leaving the
+appended suggestion fails 5 (including
+`z_makes_a_removed_connection_a_connection_again` and
+`undoing_a_removal_keeps_the_my_network_selection_on_its_row`); not
+setting `notif_sel` back fails
+`z_puts_a_deleted_notification_back_where_it_was`; not selecting the
+restored comment fails 5, including
+`z_puts_a_deleted_comment_back_where_it_was`; drawing no `z undo` fails
+3, `a_deletions_toast_is_followed_by_z_undo`,
+`the_undo_offer_renders_at_every_size` and
+`notifications_show_what_is_left_after_a_delete`; and undoing on Ctrl-`z` or
+Alt-`z` fails `any_other_key_ends_the_offer`. Setting `chat_sel` to the
+restored row instead of its saved value fails nothing, and is the same
+thing: `y` deletes the conversation under the cursor, which the confirm
+kept there.
+
+Existing tests changed with undo, and only where it forced them: one.
+`notifications_show_what_is_left_after_a_delete` asserted the footer
+after `x` was exactly `Notification deleted`; it is now
+`Notification deleted  z undo`, the offer this feature adds. Every other
+test that looks at a deletion's toast reads `app.status`, which is
+unchanged, or checks that the footer starts with or contains it.
+`every_hint_set_fits_80_columns` still counts 33 sets: the offers aren't
+in `every_state`, since their footer is a toast and `z undo`, not a hint
+set, and they have tests of their own.
+
+After undo, `cargo build`'s binary was run in 80×24 panes on a private
+tmux server, one session per walk (`tmux -L wundo new-session -d -x 80
+-y 24`, keys sent with `send-keys`, screens read with `capture-pane -p`):
+
+- `4`, `jj`, `Enter`, `Esc`, `kk`, `x` and `y` gave the capture under
+  "Delete conversation" in "Messaging", identical row for row, with
+  `Conversation deleted  z undo`; `z` put Maren Holt back under the
+  cursor with `4 Messaging (2)`, Ines Okonkwo's thread still open and
+  `Conversation restored`, and `w` brought back
+  `j/k move  enter open  n new  u read  s star  x delete  f filter  q quit`.
+- `5`, `j` and `x` took `Your post on terminal layouts passed 1,000
+  impressions` out of the second row, with
+  `Notification deleted  z undo`; `z` put it back there, selected, with
+  its `●`, and `Notification restored`.
+- `Enter`, `c`, `Posted by mistake` and `Enter` on Maren Holt's post, then
+  `x`, left Hana Sorensen's comment selected and
+  `Comment deleted  z undo` (and `342 reactions · 3 comments`, seen after
+  `kk` in a second session); `z` gave `┃ Jordan Vale · now` /
+  `┃ Posted by mistake` selected again and `Comment restored`, and `kkk`
+  scrolled up to `342 reactions · 4 comments`, which the feed card also
+  read after `Esc`.
+- `v` on Maren Holt's post, `x` and `y` gave `Maren Holt · 2nd` with
+  `+ Connect` and `Connection removed  z undo`; `z` gave
+  `Maren Holt · 1st` with ` Message ` and `Connection restored`, and one
+  more key `enter open  m message  x remove  esc back  1-5 tabs  q quit`.
+  `Esc` showed `Connections      312`, and `2` "People you may know" with
+  the four seed suggestions and not her.
+- `5`, `x`, `j` and `z`: after `j` the footer was
+  `j/k move  enter view  x delete  tab next  1-5 tabs  q quit`, with no
+  `z undo`, and `z` changed nothing: four notifications, no toast.
+
+The server was then stopped with `tmux -L wundo kill-server`.
 
 ## Ideas
 

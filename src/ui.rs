@@ -766,6 +766,16 @@ fn profile_hints(app: &App, page: &ProfilePage) -> Vec<(&'static str, &'static s
     hints
 }
 
+/// What follows a toast: `z undo` after a deletion's, while `z` would undo
+/// it, and nothing after any other.
+fn undo_hints(app: &App) -> Vec<(&'static str, &'static str)> {
+    if app.undo.is_some() {
+        vec![("z", "undo")]
+    } else {
+        Vec::new()
+    }
+}
+
 fn hints_line(hints: &[(&'static str, &'static str)]) -> Line<'static> {
     let spans: Vec<Span> = hints
         .iter()
@@ -787,9 +797,15 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         )
     };
     // An open confirm's question goes first, in the toast style, then its
-    // hints (`Confirm::question`, `hints`).
+    // hints (`Confirm::question`, `hints`). A deletion's toast is followed
+    // the same way by `z undo` while the offer stands (`App::undo`), which
+    // is exactly as long as the toast shows.
     let line = match (app.status, app.confirm) {
-        (Some(status), _) => Line::from(toast(status)),
+        (Some(status), _) => {
+            let mut spans = vec![toast(status)];
+            spans.extend(hints_line(&undo_hints(app)).spans);
+            Line::from(spans)
+        }
         (None, Some(confirm)) => {
             let mut spans = vec![toast(&confirm.question())];
             spans.extend(hints_line(&hints(app)).spans);
@@ -8150,7 +8166,7 @@ mod tests {
         let mut app = App::new();
         press(&mut app, KeyCode::Char('5'));
         press(&mut app, KeyCode::Char('x'));
-        assert_eq!(footer_at_80(&app), "Notification deleted");
+        assert_eq!(footer_at_80(&app), "Notification deleted  z undo");
     }
 
     #[test]
@@ -10349,6 +10365,252 @@ mod tests {
                             if card.height >= 3 && width_of(label) <= inner {
                                 let row = rect_row(buf, card, card.y + 1);
                                 assert!(row.contains(label), "{name} at {width}x{height}: {row:?}");
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- Undo
+
+    /// Each deletion's offer, `(what, the state just before the deleting
+    /// key, the key, the toast)`: a notification, your comment, a
+    /// conversation in the delete confirm and a connection in the remove
+    /// confirm.
+    fn offers() -> Vec<(&'static str, App, char, &'static str)> {
+        let mut notification = App::new();
+        press(&mut notification, KeyCode::Char('5'));
+        press(&mut notification, KeyCode::Char('j'));
+        let mut comment = post_view(0);
+        comment_on(&mut comment, "Posted by mistake");
+        comment.status = None;
+        vec![
+            ("notification", notification, 'x', "Notification deleted"),
+            ("comment", comment, 'x', "Comment deleted"),
+            (
+                "conversation",
+                messaging_after("jj\n\u{1b}kkx"),
+                'y',
+                "Conversation deleted",
+            ),
+            ("connection", maren_after("x"), 'y', "Connection removed"),
+        ]
+    }
+
+    fn after(app: &App, key: char) -> App {
+        let mut app = app.clone();
+        press(&mut app, KeyCode::Char(key));
+        app
+    }
+
+    #[test]
+    fn a_deletions_toast_is_followed_by_z_undo() {
+        for (what, before, key, toast) in offers() {
+            let app = after(&before, key);
+            assert_eq!(app.status, Some(toast), "{what}");
+            assert_eq!(footer_at_80(&app), format!("{toast}  z undo"), "{what}");
+            for (width, height) in [(120, 30), (80, 24)] {
+                let buf = buffer(&app, width, height);
+                let y = height - 1;
+                let shown = format!(" {toast} ");
+                let row = text_between(&buf, y, 0, width);
+                assert_eq!(row.trim_end(), format!("{shown} z undo"), "{what}");
+                let t = u16_of(width_of(&shown));
+                // The toast in the toast style.
+                for x in 0..t {
+                    let cell = &buf[(x, y)];
+                    assert_eq!((cell.fg, cell.bg), (Color::White, BLUE), "{what} {x}");
+                    assert!(cell.modifier.contains(Modifier::BOLD), "{what} {x}");
+                }
+                // Then `z undo`, drawn like any hint.
+                let mut x = t;
+                for span in &hints_line(&[("z", "undo")]).spans {
+                    for ch in span.content.chars() {
+                        let cell = &buf[(x, y)];
+                        assert_eq!(cell.symbol(), ch.to_string(), "{what} {x}");
+                        assert_eq!(cell.fg, span.style.fg.expect("colored"), "{what}");
+                        assert_ne!(cell.bg, BLUE, "{what} {x}: not in the toast");
+                        x += 1;
+                    }
+                }
+                // Within 80 columns.
+                assert!(width_of(row.trim_end()) <= 80, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_other_toast_and_no_other_key_offers_z_undo() {
+        for (what, before, key, _) in offers() {
+            // Any other key ends the offer: the footer is the hints again,
+            // or that key's own toast.
+            for other in ['w', 'j', '1'] {
+                let mut app = after(&before, key);
+                press(&mut app, KeyCode::Char(other));
+                let footer = footer_at_80(&app);
+                assert!(!footer.contains("z undo"), "{what} {other}: {footer}");
+                assert!(app.status.is_none(), "{what} {other}");
+            }
+            // `z` undoes, and the restored toast has no `z undo`.
+            let mut app = after(&before, key);
+            press(&mut app, KeyCode::Char('z'));
+            let footer = footer_at_80(&app);
+            assert!(footer.ends_with("restored"), "{what}: {footer}");
+            assert!(!footer.contains("z undo"), "{what}: {footer}");
+        }
+        // Toasts that aren't a deletion's.
+        let mut app = messaging_after("u");
+        assert_eq!(footer_at_80(&app), "Marked as read");
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(footer_at_80(&app), "Starred");
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('3'));
+        press(&mut app, KeyCode::Char('s'));
+        assert!(!footer_at_80(&app).contains("z undo"));
+    }
+
+    #[test]
+    fn undoing_puts_the_screen_back_as_it_was() {
+        for (what, before, key, _) in offers() {
+            let mut app = after(&before, key);
+            press(&mut app, KeyCode::Char('z'));
+            // The confirms' screens with the confirm closed, as `z` leaves
+            // them.
+            let mut was = before.clone();
+            was.confirm = None;
+            for (width, height) in [(120, 30), (80, 24), (60, 20)] {
+                assert_eq!(
+                    above_footer(&app, width, height),
+                    above_footer(&was, width, height),
+                    "{what} {width}x{height}"
+                );
+            }
+            // The next key gives the footer as it was without the confirm.
+            press(&mut app, KeyCode::Char('w'));
+            assert_eq!(footer_at_80(&app), footer_at_80(&was), "{what}");
+        }
+    }
+
+    #[test]
+    fn an_undone_comment_counts_again_everywhere() {
+        let mut app = post_view(0);
+        let reactions = app.posts[0].reactions;
+        comment_on(&mut app, "Posted by mistake");
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('z'));
+        let four = format!("{reactions} reactions · 4 comments");
+        let s = screen(&app, 120, 30);
+        assert!(s.contains(&four), "post view: {s}");
+        assert!(s.contains("┃ Jordan Vale · now"), "selected: {s}");
+        assert!(s.contains("Comment restored"), "{s}");
+        press(&mut app, KeyCode::Esc);
+        assert!(screen(&app, 120, 30).contains(&four), "feed card");
+
+        // The only comment: "No comments yet" goes away again.
+        let mut app = post_view(7);
+        comment_on(&mut app, "Floor three thanks you");
+        press(&mut app, KeyCode::Char('x'));
+        assert!(screen(&app, 120, 30).contains("No comments yet"));
+        press(&mut app, KeyCode::Char('z'));
+        let s = screen(&app, 120, 30);
+        assert!(!s.contains("No comments yet"), "{s}");
+        assert!(s.contains("Floor three thanks you"), "{s}");
+        assert!(s.contains("· 1 comment"), "{s}");
+    }
+
+    #[test]
+    fn an_undone_conversation_and_connection_show_again() {
+        // Maren Holt deleted with Ines Okonkwo's thread open, then undone.
+        let mut app = messaging_after("jj\n\u{1b}kkxyz");
+        for (width, height) in [(120, 30), (80, 24)] {
+            let s = screen(&app, width, height);
+            assert!(s.contains("▌● Maren Holt"), "{width}:\n{s}");
+            assert!(s.contains("╭ Ines Okonkwo "), "her thread:\n{s}");
+            assert!(header_row(&app, width, height).contains("(2)"), "{s}");
+            assert!(
+                s.lines()
+                    .last()
+                    .expect("rows")
+                    .starts_with(" Conversation restored ")
+            );
+        }
+        press(&mut app, KeyCode::Char('w'));
+        assert_eq!(
+            footer_at_80(&app),
+            "j/k move  enter open  n new  u read  s star  x delete  f filter  q quit"
+        );
+        // The open thread deleted and undone: its thread is back.
+        let app = messaging_after("jj\n\u{1b}xyz");
+        let s = screen(&app, 120, 30);
+        assert!(s.contains("╭ Ines Okonkwo "), "{s}");
+        assert!(!s.contains("Select a conversation"), "{s}");
+
+        // Maren Holt removed and undone: 1st, Message, x remove.
+        let mut app = maren_after("xyz");
+        let s = screen(&app, 80, 24);
+        assert!(s.contains("Maren Holt · 1st"), "{s}");
+        assert!(s.contains(" Message "), "{s}");
+        assert!(!s.contains("+ Connect"), "{s}");
+        press(&mut app, KeyCode::Char('w'));
+        assert_eq!(
+            footer_at_80(&app),
+            "enter open  m message  x remove  esc back  1-5 tabs  q quit"
+        );
+        press(&mut app, KeyCode::Esc);
+        assert!(screen(&app, 120, 30).contains("Connections      312"));
+    }
+
+    #[test]
+    fn the_undo_offer_renders_at_every_size() {
+        std::thread::scope(|scope| {
+            for (what, before, key, toast) in offers() {
+                scope.spawn(move || {
+                    let app = after(&before, key);
+                    // The same screen without the offer: only the footer
+                    // may differ.
+                    let mut plain = app.clone();
+                    plain.undo = None;
+                    let full = format!(" {toast}  z undo ");
+                    let mut open =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    let mut shut =
+                        Terminal::new(TestBackend::new(1, 1)).expect("test backend is infallible");
+                    for width in 1..=140 {
+                        for height in 1..=40 {
+                            open.backend_mut().resize(width, height);
+                            shut.backend_mut().resize(width, height);
+                            open.draw(|f| draw(f, &app))
+                                .unwrap_or_else(|e| panic!("{what} at {width}x{height}: {e}"));
+                            shut.draw(|f| draw(f, &plain))
+                                .unwrap_or_else(|e| panic!("{what} at {width}x{height}: {e}"));
+                            let (a, b) = (open.backend().buffer(), shut.backend().buffer());
+                            for y in 0..height.saturating_sub(1) {
+                                for x in 0..width {
+                                    assert_eq!(
+                                        a[(x, y)],
+                                        b[(x, y)],
+                                        "{what} at {width}x{height}: ({x}, {y})"
+                                    );
+                                }
+                            }
+                            let footer = text_between(a, height - 1, 0, width);
+                            assert_eq!(width_of(&footer), usize_of(width), "{what}");
+                            assert!(
+                                full.starts_with(footer.trim_end()),
+                                "{what} at {width}x{height}: {footer:?}"
+                            );
+                            // Whole wherever it fits.
+                            if usize_of(width) >= width_of(&full) {
+                                assert_eq!(
+                                    footer.trim_end(),
+                                    full.trim_end(),
+                                    "{what} at {width}x{height}"
+                                );
+                            }
+                            for cell in a.content() {
+                                assert!(Span::raw(cell.symbol()).width() <= 1, "{what}");
                             }
                         }
                     }
